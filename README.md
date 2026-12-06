@@ -20,6 +20,10 @@ MCP    ── call  ───┘
 
 Primitive = callback + cancel token (http `send-async` shape). No Blackbird in the protocol. Sync `run-ai-agent` awaits on the bound `event-protocol` loop. Sync `generate` / tool handlers run **off-loop** so they must not nest `event:run`.
 
+Context across hops (0.20.0): symbols in `*propagated-specials*` are captured where work is scheduled (onto the loop, a worker, a timer or waiter) and rebound where it runs. `*off-loop-specials*` still applies to worker thunks only.
+
+`ai-agent-protocol/telemetry` (0.2.0) pushes the telemetry-protocol context there and loads `llm-protocol/telemetry`. One `invoke_agent` span per run (subagent and agent-as-tool runs too, as children of `execute_tool`); model-call and tool spans are its children on any thread, one trace, also with a `let`-bound `*telemetry-backend*`.
+
 ```lisp
 (asdf:load-system "ai-agent-protocol")
 (asdf:load-system "event-backend-libuv")

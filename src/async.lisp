@@ -11,31 +11,56 @@
              :message "bind event-protocol:*event-backend* and *event-loop*"))
     (values eb el)))
 
-(defun %call-on-loop (fn)
-  "Schedule FN on the bound loop (safe from another thread)."
-  (multiple-value-bind (eb el) (%event-context)
-    (event:wake-call eb el fn)
-    nil))
+(defvar *propagated-specials* nil
+  "Context specials that follow work across every hop: captured where work is
+scheduled (onto the loop, onto a worker, a timer or waiter) and rebound where
+it runs. Optional modules push theirs at load; ai-agent-protocol/telemetry
+pushes the telemetry-protocol context, so model-call spans join the run's
+trace from a worker thread.")
 
 (defvar *off-loop-specials* nil
   "Symbols captured on the owner thread and rebound around SUBMIT thunks.
    Push `http-protocol:*http-backend*` when generate uses HTTP.")
 
-(defun %capture-off-loop-bindings ()
-  (loop for s in *off-loop-specials*
+(defun %capture-bindings (symbols)
+  (loop for s in symbols
         when (and (symbolp s) (boundp s))
-        collect (cons s (symbol-value s))))
+          collect (cons s (symbol-value s))))
+
+(defun %capture-off-loop-bindings ()
+  (%capture-bindings (union *propagated-specials* *off-loop-specials*)))
+
+(defun %rebinding (bindings fn)
+  "FN wrapped to run with BINDINGS (an alist) rebound; FN itself when none."
+  (if (and bindings fn)
+      (lambda (&rest args)
+        (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
+          (apply fn args)))
+      fn))
+
+(defun %in-context (fn)
+  "FN closed over the current *PROPAGATED-SPECIALS* values: run it later, on
+any thread, in the context it was scheduled from."
+  (%rebinding (%capture-bindings *propagated-specials*) fn))
+
+(defun %call-on-loop (fn)
+  "Schedule FN on the bound loop (safe from another thread), in the
+caller's context (*PROPAGATED-SPECIALS*)."
+  (multiple-value-bind (eb el) (%event-context)
+    (event:wake-call eb el (%in-context fn))
+    nil))
 
 (defun %off-loop (thunk callback error-callback)
-  "Run THUNK on a worker; deliver the value/error on the event loop."
+  "Run THUNK on a worker; deliver the value/error on the event loop. THUNK
+sees *PROPAGATED-SPECIALS* and *OFF-LOOP-SPECIALS* as here; the callbacks
+see *PROPAGATED-SPECIALS* as here."
   (multiple-value-bind (eb el) (%event-context)
-    (let ((bindings (%capture-off-loop-bindings)))
+    (let ((bindings (%capture-off-loop-bindings))
+          (context (%capture-bindings *propagated-specials*)))
       (event:submit eb el
-                    (lambda ()
-                      (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
-                        (funcall thunk)))
-                    :callback callback
-                    :error-callback error-callback))
+                    (%rebinding bindings thunk)
+                    :callback (%rebinding context callback)
+                    :error-callback (%rebinding context error-callback)))
     nil))
 
 (defun %await (start-fn &key timeout)

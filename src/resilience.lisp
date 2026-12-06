@@ -173,8 +173,9 @@ on the next loop turn (%CHECK-CANCELED: CONTINUE resumes at once)."
                    (when (eq (agent-run-waiter run) waiter)
                      (setf (agent-run-waiter run) nil))
                    (settle))))
-        (setf waiter (lambda () (event:wake-call eb el #'wake-on-loop))
-              timer (event:sleep* eb el delay :callback #'fire)
+        (setf waiter (let ((wake (%in-context #'wake-on-loop)))
+                       (lambda () (event:wake-call eb el wake)))
+              timer (event:sleep* eb el delay :callback (%in-context #'fire))
               (agent-run-waiter run) waiter)
         timer))))
 
