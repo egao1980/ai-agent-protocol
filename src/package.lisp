@@ -226,6 +226,8 @@
    #:complete-invocation
 
    #:*off-loop-specials*
+   ;; 0.20.0 (#59)
+   #:*propagated-specials*
 
    ;; 0.15.0 (#37): tool-source combinators (src/toolsets.lisp)
    #:wrapper-tool-source #:make-wrapper-tool-source #:tool-source-inner

@@ -136,7 +136,7 @@ run until a report arrives, :cancel cancels them, :detach leaves them."
            (multiple-value-bind (eb el) (%event-context)
              (setf (agent-run-waiter run)
                    (lambda ()
-                     (event:wake-call eb el #'continue-run))))
+                     (event:wake-call eb el (%in-context #'continue-run)))))
            (%emit run :waiting live))
           (t
            (when (and live (eq policy :cancel))

@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.19.0"
+  :version "0.20.0"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "egao1980"
   :license "MIT"
@@ -97,11 +97,12 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/telemetry"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "GenAI semconv spans per agent run and tool invocation"
   :author "egao1980"
   :license "MIT"
-  :depends-on ("ai-agent-protocol" "telemetry-protocol")
+  :depends-on ((:version "ai-agent-protocol" "0.20.0") "telemetry-protocol"
+               "llm-protocol/telemetry")
   :serial t
   :pathname "src/telemetry"
   :components ((:file "package")
@@ -120,6 +121,7 @@
                "ai-agent-protocol/a2a"
                "ai-agent-protocol/durability"
                "ai-agent-protocol/telemetry"
+               "llm-protocol/telemetry"
                "task-protocol"
                (:version "conversation-protocol" "0.5.0")
                "conversation-protocol/summary"

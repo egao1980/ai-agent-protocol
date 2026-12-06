@@ -642,7 +642,8 @@ is still live, NIL means the run already finished and the arrival is dropped."
                          (park)))
                      ;; Some other wake (a post to the inbox): keep waiting.
                      (park)))))
-      (setf waiter (lambda () (event:wake-call eb el #'wake-on-loop)))
+      (setf waiter (let ((wake (%in-context #'wake-on-loop)))
+                     (lambda () (event:wake-call eb el wake))))
       (park)
       ;; A cancel that landed before the waiter was parked found no waiter.
       (when (%canceled-p run)
@@ -672,11 +673,12 @@ is still live, NIL means the run already finished and the arrival is dropped."
                       (let ((p part))
                         ;; Capture EB/EL — worker has no *event-loop* binding.
                         (event:wake-call eb el
-                                         (lambda ()
-                                           ;; Parts of a canceled step are dropped.
-                                           (when (funcall live)
-                                             (%append-in-flight-part run p)
-                                             (%emit run :part p)))))))
+                                         (%in-context
+                                          (lambda ()
+                                            ;; Parts of a canceled step are dropped.
+                                            (when (funcall live)
+                                              (%append-in-flight-part run p)
+                                              (%emit run :part p))))))))
                (handler-case
                    (stream-generate (%backend run)
                                     turns
