@@ -174,10 +174,15 @@ approvals are saved and read back, or NIL. Run settings extra
    ;; 0.16.1 (#51): the output asked to end the run (cleared once it has)
    (end-run-p :initarg :end-run-p :accessor agent-invocation-end-run-p :initform nil)))
 
+(defun %fresh-call-id ()
+  "\"call-\" + an RFC 9562 UUIDv7 from the secrets-protocol CSPRNG: call ids
+do not repeat across images (CL RANDOM's default state did)."
+  (concatenate 'string "call-" (secrets-protocol:uuid :version :v7)))
+
 (defun make-agent-invocation (&key id name (arguments "{}") (status :proposed)
                                 result source error-p recorded-p)
   (make-instance 'agent-invocation
-                 :id (or id (format nil "call-~a" (random (expt 36 8))))
+                 :id (or id (%fresh-call-id))
                  :name name :arguments arguments :status status
                  :result result :source source :error-p error-p
                  :recorded-p recorded-p))

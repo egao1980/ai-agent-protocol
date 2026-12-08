@@ -212,3 +212,24 @@
       (ok (eq :stop (agent-run-finish-reason run)))
       (ok (equal "waiting" (agent-run-text run)))
       (ok (eq :canceled (subagent-task-status (find-subagent-task run "sub-1")))))))
+
+(deftest subagent-report-escapes-attributes
+  (let* ((task (make-instance 'ai-agent-protocol::subagent-task
+                              :id "a\"<1" :agent (make-ai-agent :name "x&y")))
+         (turn (ai-agent-protocol::%subagent-report-turn task "body")))
+    (ok (equal "<subagent id=\"a&quot;&lt;1\" name=\"x&amp;y\">body</subagent>"
+               (turn-text turn)))))
+
+(deftest invocation-ids-are-uuid-v7
+  (let ((a (agent-invocation-id (make-agent-invocation :name "t")))
+        (b (agent-invocation-id (make-agent-invocation :name "t"))))
+    (ok (string/= a b))
+    (ok (= 41 (length a)))
+    (ok (string= "call-" (subseq a 0 5)))
+    (ok (char= #\7 (char a 19)))))
+
+(deftest glob-match-p-is-linear
+  (ok (glob-match-p "a*b?d" "a/x/bcd"))
+  (ok (not (glob-match-p "a*b" "a/x/bc")))
+  (ok (not (glob-match-p "a*a*a*a*a*a*a*a*a*b"
+                         (make-string 200 :initial-element #\a)))))

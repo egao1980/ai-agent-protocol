@@ -1,10 +1,13 @@
 (defsystem "ai-agent-protocol"
-  :version "0.20.0"
+  :version "0.21.0"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "egao1980"
   :license "MIT"
   :depends-on ((:version "llm-protocol" "0.8.0") "event-protocol" "bordeaux-threads"
-               (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0"))
+               (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
+               ;; 0.21.0: call ids (UUIDv7), escaped prompt-tag attributes
+               (:version "secrets-protocol" "0.1.3") "crypto-backend-ironclad"
+               (:version "xml-protocol" "0.2.0"))
   :properties (:cl-repo
                (:ci (:with ("ai-agent-protocol/mcp"
                             "ai-agent-protocol/policy"

@@ -285,8 +285,7 @@ invocation whose result tells the model why (or a handler's USE-VALUE text).
   (let* ((max (%step-max-tokens run))
          (name (llm-tool-call-part-name call))
          (inv (make-agent-invocation
-               :id (or (llm-tool-call-part-id call)
-                       (format nil "call-~a" (random (expt 36 8))))
+               :id (llm-tool-call-part-id call) ; NIL → MAKE-AGENT-INVOCATION picks one
                :name name
                :arguments (or (llm-tool-call-part-arguments call) "")
                :source (%find-source run name)))
