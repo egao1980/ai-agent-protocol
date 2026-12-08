@@ -62,8 +62,9 @@ either."
 
 ;;; --- matching ---------------------------------------------------------------
 
-(defun %glob-match-p (pattern string)
-  "Whole-value glob: * any run (including /), ? one character."
+(defun glob-match-p (pattern string)
+  "T when PATTERN matches all of STRING: * any run (including /), ? one
+character, everything else literal. Linear time (one backtrack point)."
   (declare (type string pattern string))
   (let ((plen (length pattern))
         (slen (length string))
@@ -96,7 +97,7 @@ A pattern ending in \" *\" also matches the bare command (\"git status *\"
 matches \"git status\")."
   (let ((pattern (substitute #\/ #\\ pattern))
         (string (substitute #\/ #\\ string)))
-    (or (%glob-match-p pattern string)
+    (or (glob-match-p pattern string)
         (let ((n (length pattern)))
           (and (> n 2)
                (string= " *" pattern :start2 (- n 2))

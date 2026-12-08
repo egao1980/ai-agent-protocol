@@ -103,7 +103,8 @@ taken turns at the next generate, with the ones queued after them."
 
 (defun %subagent-report-turn (task text &optional status)
   (user-turn (format nil "<subagent id=\"~a\" name=\"~a\"~@[ status=\"~(~a~)\"~]>~a</subagent>"
-                     (subagent-task-id task) (subagent-task-name task)
+                     (xml-protocol:xml-escape (princ-to-string (subagent-task-id task)) :attr t)
+                     (xml-protocol:xml-escape (princ-to-string (subagent-task-name task)) :attr t)
                      status (or text ""))))
 
 ;;; --- finishing and waiting --------------------------------------------------

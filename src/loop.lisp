@@ -316,8 +316,7 @@ never hold the parts. A run without rich output gets AGENT-RUN-TURNS itself."
          (args (or (llm-tool-call-part-arguments call) "{}"))
          (source (%find-source run name))
          (inv (make-agent-invocation
-               :id (or (llm-tool-call-part-id call)
-                       (format nil "call-~a" (random (expt 36 8))))
+               :id (llm-tool-call-part-id call) ; NIL → MAKE-AGENT-INVOCATION picks one
                :name name :arguments args :source source)))
     (cond
       ((%handoff-for run name)

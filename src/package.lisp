@@ -46,6 +46,7 @@
    #:coerce-permission-rule
    #:coerce-permission-rules
    #:permission-glob-match-p
+   #:glob-match-p
    #:permission-rule-matches-p
    #:permission-rules-effect
    #:tool-permission-resources
