@@ -3,7 +3,7 @@
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "egao1980"
   :license "MIT"
-  :depends-on ((:version "llm-protocol" "0.8.0") "event-protocol" "bordeaux-threads"
+  :depends-on ((:version "llm-protocol" "0.11.1") "event-protocol" "bordeaux-threads"
                (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
                ;; 0.21.0: call ids (UUIDv7), escaped prompt-tag attributes
                (:version "secrets-protocol" "0.1.3") "crypto-backend-ironclad"
