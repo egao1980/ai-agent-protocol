@@ -1,7 +1,7 @@
 (defsystem "ai-agent-protocol"
   :version "0.21.0"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "llm-protocol" "0.11.1") "event-protocol" "bordeaux-threads"
                (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
@@ -39,7 +39,7 @@
 (defsystem "ai-agent-protocol/mcp"
   :version "0.4.0"
   :description "mcp-protocol tool source + sampling handler for ai-agent-protocol"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "ai-agent-protocol" "0.15.0") (:version "mcp-protocol" "0.4.0")
                "bordeaux-threads")
@@ -54,7 +54,7 @@
 (defsystem "ai-agent-protocol/policy"
   :version "0.15.0"
   :description "policy-protocol policies as tool-source predicates (filters and approvals)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "ai-agent-protocol" "0.15.0") (:version "policy-protocol" "0.1.0"))
   :serial t
@@ -66,7 +66,7 @@
 (defsystem "ai-agent-protocol/ag-ui"
   :version "0.3.0"
   :description "Streaming encoder from ai-agent on-event to AG-UI events"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ai-agent-protocol" "ag-ui-protocol")
   :serial t
@@ -78,7 +78,7 @@
 (defsystem "ai-agent-protocol/a2a"
   :version "0.1.0"
   :description "Expose an ai-agent via a2a-protocol"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ai-agent-protocol" "a2a-protocol")
   :serial t
@@ -90,7 +90,7 @@
 (defsystem "ai-agent-protocol/durability"
   :version "0.4.0"
   :description "task-protocol journal for ai-agent-protocol (:durability)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ai-agent-protocol" "task-protocol")
   :serial t
@@ -102,7 +102,7 @@
 (defsystem "ai-agent-protocol/telemetry"
   :version "0.2.0"
   :description "GenAI semconv spans per agent run and tool invocation"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "ai-agent-protocol" "0.20.0") "telemetry-protocol"
                "llm-protocol/telemetry")
