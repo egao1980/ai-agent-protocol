@@ -269,3 +269,53 @@
         (ok (eq :stop (agent-run-finish-reason run)))
         (ok (agent-invocation-error-p inv))
         (ok (search "disk full" (agent-invocation-result inv)))))))
+
+;;; #41: :ERROR fails the run unless a handler skips; :RETRY / :FAILED are
+;;; skipped by default.
+(defun %fails-agent (client behavior)
+  (make-ai-agent :name "host"
+                 :backend (make-mock-llm-backend
+                           :handler (%one-shot-tools
+                                     (list (make-llm-tool-call-part :id "c1" :name "fails" :arguments "{}"))
+                                     "noted"))
+                 :tools (list (ai-agent-protocol/mcp:make-mcp-tool-source
+                               client :tool-error-behavior behavior))))
+
+(deftest mcp-source-error-behavior-fails-the-run
+  (with-fake-mcp (client server)
+    (with-agent-loop
+      (let ((seen nil))
+        (ok (signals (handler-bind ((agent-tool-error (lambda (c) (setf seen c))))
+                       (run-ai-agent (%fails-agent client :error) "go"))
+                     'ai-agent-protocol/mcp:mcp-tool-run-error))
+        (ok (typep seen 'agent-tool-error))
+        (ok (eq :fatal (tool-failure-kind (agent-tool-error-cause seen))))))))
+
+(deftest mcp-source-error-behavior-handler-skips
+  (with-fake-mcp (client server)
+    (with-agent-loop
+      (let* ((run (with-auto-skip-tool (run-ai-agent (%fails-agent client :error) "go")))
+             (inv (first (agent-run-invocations run))))
+        (ok (eq :stop (agent-run-finish-reason run)))
+        (ok (agent-invocation-error-p inv))
+        (ok (search "disk full" (agent-invocation-result inv)))))))
+
+(deftest-parametrize mcp-source-error-behavior-default-skips
+    ((behavior)
+     (:retry)
+     (:failed))
+  (with-fake-mcp (client server)
+    (with-agent-loop
+      (let* ((run (run-ai-agent (%fails-agent client behavior) "go"))
+             (inv (first (agent-run-invocations run))))
+        (ok (eq :stop (agent-run-finish-reason run)))
+        (ok (agent-invocation-error-p inv))))))
+
+(deftest tool-error-abort-fails-the-run
+  (with-fake-mcp (client server)
+    (with-agent-loop
+      (ok (signals (handler-bind ((agent-tool-error
+                                    (lambda (c)
+                                      (invoke-restart (find-restart 'abort c)))))
+                     (run-ai-agent (%fails-agent client :retry) "go"))
+                   'ai-agent-protocol/mcp:mcp-tool-result-error)))))

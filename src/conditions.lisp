@@ -151,9 +151,11 @@ a tool result, not a run abort.")
                      (tool-permission-denied-feedback c)))))
 
 (defgeneric tool-failure-kind (condition)
-  (:documentation "→ :INPUT, :UNAVAILABLE, :TIMEOUT, :DENIED or :EXECUTION for
-CONDITION, the error a tool handler signalled. Specialize for a source's own
-errors.")
+  (:documentation "→ :INPUT, :UNAVAILABLE, :TIMEOUT, :DENIED, :EXECUTION or :FATAL
+for CONDITION, the error a tool handler signalled. :FATAL fails the run unless
+a handler of AGENT-TOOL-ERROR picks SKIP-TOOL or USE-VALUE; the others are
+recorded as the tool's result and the run goes on. Specialize for a source's
+own errors.")
   (:method ((condition condition)) :execution)
   (:method ((condition tool-input-error)) :input)
   (:method ((condition tool-unavailable)) :unavailable)
@@ -178,7 +180,7 @@ CONDITION: what went wrong plus what to do next, by TOOL-FAILURE-KIND.")
         (:denied
          (format nil "Tool ~a was not run: ~a~%Do not repeat the same call. ~:[Continue another way, or ask the user for permission.~;Follow the feedback above and continue.~]"
                  name msg (tool-permission-denied-feedback condition)))
-        (:execution
+        ((:execution :fatal)
          (format nil "Tool ~a failed: ~a" name msg))))))
 
 ;;; --- restart helpers -------------------------------------------------------
