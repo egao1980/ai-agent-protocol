@@ -358,14 +358,11 @@ SKIP-SAVE (per rule) and APPROVE-ONCE (drop the rules) are available."
 TOOL-PERMISSION-DENIED error result carrying it (what to do instead);
 otherwise the result is REASON (default \"denied\"). BY says who decided
 (DENIAL-DECISION): :USER (default), :POLICY or :UNATTENDED; any but :USER
-always gives a TOOL-PERMISSION-DENIED result. With ALL (opencode's
-\"a rejection rejects every pending request\") every other :proposed
-invocation of RUN is rejected the same way."
-  (if (or feedback (not (eq by :user)))
-      (%refuse-invocation nil invocation (%rejection invocation feedback by))
-      (setf (agent-invocation-status invocation) :denied
-            (agent-invocation-result invocation) (or reason "denied")
-            (agent-invocation-error-p invocation) nil))
+always gives a TOOL-PERMISSION-DENIED result. Each denial emits :PERMISSION
+(:invocation :condition :decision :by) before :INVOCATION. With ALL
+(opencode's \"a rejection rejects every pending request\") every other
+:proposed invocation of RUN is rejected the same way."
+  (%reject-invocation run invocation feedback by reason)
   (setf (agent-run-pending run)
         (remove invocation (agent-run-pending run)))
   (%journal-denial run invocation)

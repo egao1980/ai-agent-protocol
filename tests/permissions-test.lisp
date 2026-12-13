@@ -110,6 +110,88 @@
         (ok (car ran))
         (ok (eq :done (agent-invocation-status (%first-invocation run))))))))
 
+;;; #35: every denial path emits :permission with :decision and :by.
+
+(defun %permission-events (events)
+  (mapcar #'cdr (remove :permission (car events) :key #'car :test-not #'eq)))
+
+(defun %check-denial-event (payload inv decision by)
+  (ok (eq inv (getf payload :invocation)))
+  (ok (eq decision (getf payload :decision)))
+  (ok (eq by (getf payload :by)))
+  (ok (typep (getf payload :condition) 'tool-permission-denied))
+  (ok (eq decision (tool-permission-denied-decision (getf payload :condition)))))
+
+(deftest-parametrize deny-invocation-emits-permission
+    ((by feedback decision) :ids ("user" "user-feedback" "policy" "unattended")
+     (:user nil :rejected)
+     (:user "No." :rejected)
+     (:policy nil :deny)
+     (:unattended nil :unattended))
+  (with-agent-loop
+    (let* ((events (list nil))
+           (agent (%edit-agent (list nil) :permissions '(("edit" "*" :ask))))
+           (run (run-ai-agent agent "go" :on-event (%events-into events)))
+           (inv (first (agent-run-pending run))))
+      (ok (null (%permission-events events)) "an ask is not a denial")
+      (deny-invocation run inv :feedback feedback :by by)
+      (let ((perms (%permission-events events)))
+        (ok (= 1 (length perms)))
+        (%check-denial-event (first perms) inv decision by))
+      (resume-ai-agent run))))
+
+(deftest deny-invocation-all-emits-one-permission-each
+  (with-agent-loop
+    (let* ((events (list nil))
+           (backend (make-mock-llm-backend
+                     :handler (%one-shot-tools
+                               (list (make-llm-tool-call-part
+                                      :id "c1" :name "edit" :arguments "{}")
+                                     (make-llm-tool-call-part
+                                      :id "c2" :name "edit" :arguments "{}"))
+                               "ok")))
+           (agent (make-ai-agent :name "coder" :backend backend
+                                 :permissions '(("edit" "*" :ask)))))
+      (register-agent-tool agent (make-function-tool
+                                  :name "edit"
+                                  :handler (lambda (args) (declare (ignore args)) "edited")))
+      (let* ((run (run-ai-agent agent "go" :on-event (%events-into events)))
+             (pending (agent-run-pending run)))
+        (ok (= 2 (length pending)))
+        (deny-invocation run (first pending) :all t)
+        (let ((perms (%permission-events events)))
+          (ok (= 2 (length perms)))
+          (ok (null (set-exclusive-or pending (mapcar (lambda (p) (getf p :invocation)) perms))))
+          (dolist (p perms)
+            (ok (eq :rejected (getf p :decision)))
+            (ok (eq :user (getf p :by)))))
+        (resume-ai-agent run)))))
+
+(deftest-parametrize deny-restart-emits-permission
+    ((by feedback decision) :ids ("user" "user-feedback" "policy" "unattended")
+     (:user nil :rejected)
+     (:user "No." :rejected)
+     (:policy nil :deny)
+     (:unattended "Headless." :unattended))
+  (with-agent-loop
+    (let* ((events (list nil))
+           (agent (%edit-agent (list nil) :approval t))
+           (run (handler-bind ((agent-approval-required
+                                 (lambda (c) (invoke-deny c feedback :by by))))
+                  (run-ai-agent agent "go" :on-event (%events-into events))))
+           (perms (%permission-events events)))
+      (ok (= 1 (length perms)))
+      (%check-denial-event (first perms) (%first-invocation run) decision by))))
+
+(deftest permission-rule-denial-event-says-policy
+  (with-agent-loop
+    (let* ((events (list nil))
+           (agent (%edit-agent (list nil) :permissions '(("edit" "*" :deny))))
+           (run (run-ai-agent agent "go" :on-event (%events-into events)))
+           (perms (%permission-events events)))
+      (ok (= 1 (length perms)))
+      (%check-denial-event (first perms) (%first-invocation run) :deny :policy))))
+
 (deftest permission-ask-pauses-and-a-rejection-carries-feedback
   (with-agent-loop
     (let* ((ran (list nil))
