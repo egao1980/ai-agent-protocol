@@ -414,15 +414,24 @@ deny it; the model gets a TOOL-PERMISSION-DENIED result."
                                           :feedback (and rule (permission-rule-feedback rule))))
       t)))
 
-(defun %refuse-invocation (run inv condition)
+(defun %emit-denial (run inv condition by)
+  "The :PERMISSION event of a denial: (:invocation INV :condition CONDITION
+:decision D :by BY), D being TOOL-PERMISSION-DENIED-DECISION (#35)."
+  (when run
+    (%emit run :permission
+           (list :invocation inv :condition condition
+                 :decision (tool-permission-denied-decision condition)
+                 :by by))))
+
+(defun %refuse-invocation (run inv condition &optional (by :policy))
   "Record INV as not run because of CONDITION (a TOOL-PERMISSION-DENIED): the
-model gets TOOL-FAILURE-TEXT as an error result."
+model gets TOOL-FAILURE-TEXT as an error result. BY is who decided
+(DENIAL-DECISION); it goes on the :PERMISSION event."
   (setf (agent-invocation-status inv) :denied
         (agent-invocation-error-p inv) t
         (agent-invocation-result inv)
         (tool-failure-text condition (agent-invocation-name inv)))
-  (when run
-    (%emit run :permission (list :invocation inv :condition condition)))
+  (%emit-denial run inv condition by)
   inv)
 
 (defun %rejection (inv feedback &optional (by :user))
@@ -430,3 +439,18 @@ model gets TOOL-FAILURE-TEXT as an error result."
                   :decision (denial-decision by)
                   :action (agent-invocation-name inv)
                   :feedback feedback))
+
+(defun %reject-invocation (run inv feedback by &optional reason)
+  "Deny INV after an approval reply (DENY-INVOCATION, the DENY / DENY-ALL
+restarts). With FEEDBACK or BY other than :USER the model gets a
+TOOL-PERMISSION-DENIED result; otherwise REASON (default \"denied\"). Every
+path emits :PERMISSION."
+  (let ((condition (%rejection inv feedback by)))
+    (if (or feedback (not (eq by :user)))
+        (%refuse-invocation run inv condition by)
+        (progn
+          (setf (agent-invocation-status inv) :denied
+                (agent-invocation-result inv) (or reason "denied")
+                (agent-invocation-error-p inv) nil)
+          (%emit-denial run inv condition by)))
+    inv))

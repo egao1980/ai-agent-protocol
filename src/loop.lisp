@@ -361,11 +361,7 @@ never hold the parts. A run without rich output gets AGENT-RUN-TURNS itself."
     (and (plusp (length line)) (list line))))
 
 (defun %deny-offered (run inv feedback &optional (by :user))
-  (if (or feedback (not (eq by :user)))
-      (%refuse-invocation run inv (%rejection inv feedback by))
-      (setf (agent-invocation-status inv) :denied
-            (agent-invocation-result inv) "denied"
-            (agent-invocation-error-p inv) nil))
+  (%reject-invocation run inv feedback by)
   (%journal-denial run inv)
   (%emit-invocation run inv))
 
