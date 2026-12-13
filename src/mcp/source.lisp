@@ -83,6 +83,10 @@
                                  (agent-error-message c))))
   (:documentation "An MCP tool answered isError: true under :ERROR."))
 
+(defmethod tool-failure-kind ((condition mcp-tool-run-error))
+  "#41: :ERROR fails the run unless the host's handler skips it."
+  :fatal)
+
 (defparameter +tool-error-behaviors+ '(:retry :failed :error))
 
 (defclass mcp-tool-source ()

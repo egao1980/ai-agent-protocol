@@ -50,6 +50,35 @@
         (ok (equal "patched"
                    (agent-invocation-result (first (agent-run-invocations run)))))))))
 
+;;; #41: a cause whose TOOL-FAILURE-KIND is :FATAL fails the run when no
+;;; handler skips it.
+(define-condition fatal-tool-test-error (error) ())
+
+(defmethod tool-failure-kind ((condition fatal-tool-test-error)) :fatal)
+
+(defun %fatal-tool-agent ()
+  (let ((agent (make-ai-agent :name "x"
+                              :backend (make-mock-llm-backend
+                                        :handler (%one-shot-tools
+                                                  (list (make-llm-tool-call-part
+                                                         :id "c1" :name "halt" :arguments "{}"))
+                                                  "ok")))))
+    (define-agent-tool agent "halt" () (args)
+      (declare (ignore args))
+      (error 'fatal-tool-test-error))
+    agent))
+
+(deftest fatal-tool-error-fails-the-run
+  (with-agent-loop
+    (ok (signals (run-ai-agent (%fatal-tool-agent) "go") 'fatal-tool-test-error))))
+
+(deftest fatal-tool-error-skip-continues
+  (with-agent-loop
+    (let ((run (with-auto-skip-tool (run-ai-agent (%fatal-tool-agent) "go"))))
+      (ok (eq :stop (agent-run-finish-reason run)))
+      (ok (eq :error (agent-invocation-status (first (agent-run-invocations run)))))
+      (ok (search "halt" (agent-invocation-result (first (agent-run-invocations run))))))))
+
 (deftest generate-retry
   (with-agent-loop
     (let* ((n 0)

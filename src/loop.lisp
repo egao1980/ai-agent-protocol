@@ -444,18 +444,24 @@ never hold the parts. A run without rich output gets AGENT-RUN-TURNS itself."
   (if (null invs)
       (%after-invocations run callback error-callback)
       (let ((lock (bt:make-lock "ai-agent-join"))
-            (left (length invs)))
+            (left (length invs))
+            (failed nil))
         (flet ((one-done ()
                  (bt:with-lock-held (lock)
                    (decf left)
-                   (when (zerop left)
+                   (when (and (zerop left) (not failed))
                      (%call-on-loop
                       (lambda ()
-                        (%after-invocations run callback error-callback)))))))
+                        (%after-invocations run callback error-callback))))))
+               ;; #41: a tool failure that fails the run; the first one wins.
+               (fail (c)
+                 (when (bt:with-lock-held (lock)
+                         (prog1 (not failed) (setf failed t)))
+                   (funcall error-callback c))))
           (dolist (inv invs)
             (setf (agent-invocation-status inv) :running)
             (%emit-invocation run inv)
-            (%invoke-one-tool run inv #'one-done))))))
+            (%invoke-one-tool run inv #'one-done #'fail))))))
 
 (defun %apply-tool-plist (run inv plist)
   (setf (agent-invocation-status inv) (or (getf plist :status) :done)
@@ -487,7 +493,7 @@ an AGENT-TOOL-OUTPUT, or anything else (printed)."
                                (agent-tool-output-end-run-p result)))
     (t (values (princ-to-string result) nil nil nil))))
 
-(defun %invoke-one-tool (run inv done)
+(defun %invoke-one-tool (run inv done fail)
   (let ((key (%tool-step-key run inv)))
     (multiple-value-bind (hit plist)
         (%durable-step-replayed run "tool" :idempotency-key key)
@@ -526,7 +532,9 @@ an AGENT-TOOL-OUTPUT, or anything else (printed)."
                                                                    :cause c
                                                                    :name (agent-invocation-name inv)
                                                                    :message (princ-to-string c))
-                                                           :skip)
+                                                           ;; #41: unhandled, a :FATAL cause fails the run; others are
+                                                           ;; recorded and the run goes on.
+                                                           (if (eq (tool-failure-kind c) :fatal) :fail :skip))
                                                        (use-value (result)
                                                          :report "Use a supplied tool result string"
                                                          (setf (agent-invocation-status inv) :done
@@ -538,7 +546,10 @@ an AGENT-TOOL-OUTPUT, or anything else (printed)."
                                                          :used)
                                                        (skip-tool ()
                                                          :report "Record the tool error and continue"
-                                                         (progn :skip)))))
+                                                         (progn :skip))
+                                                       (abort ()
+                                                         :report "Fail the run with the tool error"
+                                                         (progn :fail)))))
                                                 (when (eq act :used)
                                                   (%durable-record-step
                                                    run "tool"
@@ -556,7 +567,12 @@ an AGENT-TOOL-OUTPUT, or anything else (printed)."
                                                          :error-p t)
                                                    :idempotency-key key)
                                                   (%emit-invocation run inv))
-                                                (funcall done)))))))))
+                                                (cond ((eq act :fail)
+                                                       ;; Shown to observers; not journaled, so a resumed run calls it again.
+                                                       (%record-tool-failure run inv c)
+                                                       (%emit-invocation run inv)
+                                                       (funcall fail c))
+                                                      (t (funcall done)))))))))))
 
 (defun %on-generate (run response callback error-callback)
   (handler-case
