@@ -150,15 +150,21 @@ with no parts is dropped."
   (find name (ai-agent-handoffs (agent-run-agent run))
         :key #'ai-agent-name :test #'equal))
 
+(defun %run-tool-context (run)
+  "The context the loop passes to tool sources for RUN (listing, routing,
+classifying, approval): the permission context, with :RUN (#42)."
+  (%permission-context run))
+
 (defun %find-source (run name)
-  (let ((sources (agent-run-sources run)))
+  (let ((sources (agent-run-sources run))
+        (context (%run-tool-context run)))
     (or (find-if (lambda (s)
                    (some (lambda (d) (equal name (llm-tool-name d)))
-                         (list-agent-tools s)))
+                         (list-agent-tools s :context context)))
                  sources)
         ;; 0.17.0: a name no source lists goes to the first source that
         ;; executes it (a deferred tool called before it is listed).
-        (find-if (lambda (s) (tool-executable-p s name)) sources)
+        (find-if (lambda (s) (tool-executable-p s name :context context)) sources)
         (%handoff-for run name))))
 
 (defun %emit-invocation (run inv)
@@ -306,6 +312,7 @@ never hold the parts. A run without rich output gets AGENT-RUN-TURNS itself."
 
 (defun %unknown-tool-text (run name)
   (let ((names (loop for d in (collect-run-tools (agent-run-agent run)
+                                                 :context (%run-tool-context run)
                                                  :extra (agent-run-extra run))
                      when (llm-tool-p d) collect (llm-tool-name d))))
     (format nil "Unknown tool ~s. Call only the tools you were given~@[: ~{~a~^, ~}~]."
@@ -343,7 +350,7 @@ never hold the parts. A run without rich output gets AGENT-RUN-TURNS itself."
                  (agent-invocation-error-p inv) t
                  (agent-invocation-result inv) (%unknown-tool-text run name)))))
       ((%permission-denied-p run inv source))
-      ((not (tool-executable-p source name))
+      ((not (tool-executable-p source name :context (%run-tool-context run)))
        (setf (agent-invocation-status inv) :deferred))
       ((agent-approve-p (agent-run-agent run) source name args
                         :context (%permission-context run))
@@ -696,6 +703,7 @@ is still live, NIL means the run already finished and the arrival is dropped."
                                     :model (%run-model run)
                                     :settings llm-settings
                                     :tools (collect-run-tools (agent-run-agent run)
+                                                              :context (%run-tool-context run)
                                                               :extra (agent-run-extra run))
                                     :tool-choice choice
                                     :on-part #'emit-part)
@@ -705,6 +713,7 @@ is still live, NIL means the run already finished and the arrival is dropped."
                                              :model (%run-model run)
                                              :settings llm-settings
                                              :tools (collect-run-tools (agent-run-agent run)
+                                                                       :context (%run-tool-context run)
                                                                        :extra (agent-run-extra run))
                                              :tool-choice choice)))
                      (dolist (part (llm-response-parts response))

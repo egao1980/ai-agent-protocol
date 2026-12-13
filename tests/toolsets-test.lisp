@@ -231,3 +231,41 @@
            (inv (first (agent-run-invocations run))))
       (ok (equal "A" (agent-invocation-result inv)))
       (ok (null (agent-invocation-parts inv))))))
+
+;;; #42: the loop lists, routes and classifies with the run's context, not NIL.
+
+(defun %ctx-filtered (tool predicate)
+  (make-filtered-tool-source (%ts-src tool)
+                             (lambda (context tool)
+                               (declare (ignore tool))
+                               (funcall predicate (getf context :run)))))
+
+(deftest loop-routes-with-run-context
+  (with-agent-loop
+    (let* ((offered nil)
+           (calls (list (make-llm-tool-call-part :id "c1" :name "x" :arguments "{}")
+                        (make-llm-tool-call-part :id "c2" :name "y" :arguments "{}")))
+           (fired nil)
+           (backend (make-mock-llm-backend
+                     :handler (lambda (backend turns &key tools &allow-other-keys)
+                                (declare (ignore backend turns))
+                                (unless fired (setf offered (mapcar #'llm-tool-name tools)))
+                                (if fired
+                                    (make-llm-response
+                                     :parts (list (make-llm-text-part :text "ok"))
+                                     :finish-reason :stop)
+                                    (progn (setf fired t)
+                                      (make-llm-response :parts calls
+                                                         :finish-reason :tool-use))))))
+           ;; "x": A outside a run, B inside one. "y": only inside a run.
+           (agent (make-ai-agent :name "ctx" :backend backend
+                                 :tools (list (%ctx-filtered (%ts-ft "x" "A") #'null)
+                                              (%ctx-filtered (%ts-ft "x" "B") #'identity)
+                                              (%ctx-filtered (%ts-ft "y" "Y") #'identity))))
+           (run (run-ai-agent agent "go"))
+           (invs (agent-run-invocations run)))
+      (ok (eq :stop (agent-run-finish-reason run)))
+      (ok (equal '("x" "y") offered) "the model sees the run's listing")
+      (ok (equal '(:done :done) (mapcar #'agent-invocation-status invs)))
+      (ok (equal '("B" "Y") (mapcar #'agent-invocation-result invs))
+          "x goes to the source that lists it for this run; y is known"))))
