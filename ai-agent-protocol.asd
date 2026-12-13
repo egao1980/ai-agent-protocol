@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.23.0"
+  :version "0.23.1"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
