@@ -232,6 +232,70 @@
       (ok (equal "A" (agent-invocation-result inv)))
       (ok (null (agent-invocation-parts inv))))))
 
+;;; #43: rich tool turns leave with their tool turn on compaction.
+
+(defun %rich-compaction-run ()
+  "Six rich tool steps under summary compaction (window 2, compact-at 1).
+→ (values run every-generate-turn-list)"
+  (let* ((n 0) (seen nil)
+         (image (make-llm-image-part :media-type "image/png" :data "iVBORw0KGgo="))
+         (tool (make-function-tool
+                :name "shot" :async-p t
+                :handler (lambda (args ok err)
+                           (declare (ignore args err))
+                           (funcall ok (make-agent-tool-output :text "s" :parts (list image))))))
+         (backend (make-mock-llm-backend
+                   :handler (lambda (b turns &key &allow-other-keys)
+                              (declare (ignore b))
+                              (push turns seen)
+                              (if (< (incf n) 7)
+                                  (make-llm-response
+                                   :parts (list (make-llm-tool-call-part
+                                                 :id (format nil "c~d" n) :name "shot" :arguments "{}"))
+                                   :finish-reason :tool-use)
+                                  (make-llm-response
+                                   :parts (list (make-llm-text-part :text "done"))
+                                   :finish-reason :stop)))))
+         (mem (conversation-protocol:make-summary-memory :backend (%summarizer)
+                                                         :window-size 2 :tail-tokens 1))
+         (run (run-ai-agent (make-ai-agent :name "r" :backend backend :tools (list tool)
+                                           :settings (make-agent-settings
+                                                      :extra (list :compaction mem :compact-at 1)))
+                            "go")))
+    (values run (reverse seen))))
+
+(defun %pairs-intact-p (turns)
+  "Every tool result has its call, every call its result, every rich output note its result."
+  (let ((calls '()) (results '()) (notes '()))
+    (dolist (turn turns)
+      (dolist (p (llm-turn-parts turn))
+        (cond ((llm-tool-call-part-p p) (push (llm-tool-call-part-id p) calls))
+              ((llm-tool-result-part-p p) (push (llm-tool-result-part-id p) results))
+              ((and (llm-text-part-p p) (eq :user (llm-turn-role turn))
+                    (search "[output of tool " (llm-text-part-text p)))
+               (push (llm-text-part-text p) notes)))))
+    (and (null (set-difference calls results :test #'equal))
+         (null (set-difference results calls :test #'equal))
+         (every (lambda (note)
+                  (some (lambda (id) (search (format nil "(~a)]" id) note)) results))
+                notes))))
+
+(deftest rich-tool-turns-pruned-on-compaction
+  (with-agent-loop
+    (multiple-value-bind (run seen) (%rich-compaction-run)
+      ;; Internal slot of this system: memory held is not observable otherwise.
+      (let ((rich (ai-agent-protocol::%agent-run-rich-tool-turns run)))
+        (ok (eq :stop (agent-run-finish-reason run)))
+        (testing "only tool turns still in history keep their rich entry"
+          (ok (every (lambda (cell) (member (car cell) (agent-run-turns run) :test #'eq)) rich))
+          (ok (= 1 (length rich))))
+        (testing "a kept rich turn still sends its parts"
+          (ok (some #'llm-image-part-p
+                    (mapcan (lambda (turn) (copy-list (llm-turn-parts turn)))
+                            (car (last seen))))))
+        (testing "call/result pairs stay together in every request"
+          (ok (every #'%pairs-intact-p seen)))))))
+
 ;;; #42: the loop lists, routes and classifies with the run's context, not NIL.
 
 (defun %ctx-filtered (tool predicate)

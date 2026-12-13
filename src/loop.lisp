@@ -257,6 +257,17 @@ classifying, approval): the permission context, with :RUN (#42)."
         (setf (%agent-run-rich-tool-turns run)
               (append (%agent-run-rich-tool-turns run) (list (cons turn inv))))))))
 
+(defun %prune-rich-tool-turns (run)
+  "Drop %AGENT-RUN-RICH-TOOL-TURNS entries whose tool turn left AGENT-RUN-TURNS
+(compaction, an edit), so their parts can be freed (#43). → the pruned alist."
+  (let ((rich (%agent-run-rich-tool-turns run)))
+    (when rich
+      (let ((live (make-hash-table :test #'eq)))
+        (dolist (turn (agent-run-turns run))
+          (setf (gethash turn live) t))
+        (setf (%agent-run-rich-tool-turns run)
+              (remove-if-not (lambda (cell) (gethash (car cell) live)) rich))))))
+
 (defun %rich-output-turn (invs)
   "One :user turn: per invocation of INVS, in order, a text part
 \"[output of tool NAME (ID)]\" followed by its parts (the same objects)."
@@ -273,8 +284,9 @@ classifying, approval): the permission context, with :RUN (#42)."
   "The turns GENERATE gets: AGENT-RUN-TURNS, plus one :user turn right after
 each run of consecutive tool turns that holds a rich invocation's result
 (AGENT-INVOCATION-PARTS). Tool results stay text; history, journals and memory
-never hold the parts. A run without rich output gets AGENT-RUN-TURNS itself."
-  (let ((rich (%agent-run-rich-tool-turns run)))
+never hold the parts. A run without rich output gets AGENT-RUN-TURNS itself.
+Rich entries whose tool turn is gone are pruned first (#43)."
+  (let ((rich (%prune-rich-tool-turns run)))
     (if (null rich)
         (agent-run-turns run)
         (let ((out '())
@@ -907,6 +919,7 @@ summary prompt for this call only; KEY overrides the journal key (0.16.0)."
                    (setf (agent-run-turns run) new
                          (agent-run-usage-anchor run) nil)
                    (%instructions-compacted run)
+                   (%prune-rich-tool-turns run)
                    ;; 0.18.0 (#48): :TURNS-BEFORE is the history compacted, :REPLACED the
                    ;; turns the summary stands for (all but the KEEP kept from the end).
                    (%emit run :compacted (list :before (length turns)
