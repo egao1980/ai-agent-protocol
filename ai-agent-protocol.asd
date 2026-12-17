@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.23.3"
+  :version "0.23.4"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -37,11 +37,12 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/mcp"
-  :version "0.4.2"
+  :version "0.4.3"
   :description "mcp-protocol tool source + sampling handler for ai-agent-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "ai-agent-protocol" "0.23.0") (:version "mcp-protocol" "0.4.0")
+  :depends-on ((:version "ai-agent-protocol" "0.23.0") (:version "mcp-protocol" "0.9.0")
+               (:version "llm-protocol" "0.14.0")
                "bordeaux-threads")
   :serial t
   :pathname "src/mcp"
@@ -90,11 +91,11 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/durability"
-  :version "0.4.0"
+  :version "0.4.1"
   :description "task-protocol journal for ai-agent-protocol (:durability)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("ai-agent-protocol" "task-protocol")
+  :depends-on ("ai-agent-protocol" (:version "task-protocol" "0.7.0"))
   :serial t
   :pathname "src/durability"
   :components ((:file "package")

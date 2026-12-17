@@ -256,25 +256,10 @@ the resource and answers \"edited PATH\"; RAN collects the paths."
 
 ;;; --- #74 (14): no internals of other systems ---------------------------------
 
-(defparameter *known-foreign-internals*
-  '(;; mcp-protocol: sampling accessors (filed on mcp-protocol)
-    "mcp-protocol::mcp-model-preferences-hints"
-    "mcp-protocol::mcp-sampling-request-model-preferences"
-    "mcp-protocol::mcp-sampling-message-content"
-    "mcp-protocol::mcp-sampling-message-role"
-    "mcp-protocol::mcp-sampling-request-messages"
-    "mcp-protocol::mcp-sampling-request-system-prompt"
-    "mcp-protocol::mcp-sampling-request-temperature"
-    "mcp-protocol::mcp-sampling-request-max-tokens"
-    "mcp-protocol::mcp-sampling-request-stop-sequences"
-    "mcp-protocol::mcp-sampling-request-tools"
-    "mcp-protocol::mcp-sampling-request-tool-choice"
-    ;; llm-protocol#41
-    "llm-protocol::%content-text"
-    "llm-protocol::%role"
-    ;; task-protocol#28
-    "task-protocol::*consumed-steps*")
-  "Foreign internals still used, each waiting on an export in its owner.")
+(defparameter *known-foreign-internals* '()
+  "Foreign internals still used, each waiting on an export in its owner. Empty
+since 0.23.4: mcp-protocol 0.9.0, llm-protocol 0.14.0 and task-protocol 0.7.0
+export what src/ needed. Keep it empty.")
 
 (defun %foreign-internals (dir &key exclude)
   "Every pkg::name in DIR's .lisp files (but EXCLUDE, a file name) whose

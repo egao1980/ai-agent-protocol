@@ -6,7 +6,8 @@
 (defclass agent-durability ()
   ((journal :initarg :journal :accessor agent-durability-journal)
    (task :initarg :task :accessor agent-durability-task)
-   (consumed :initform nil :accessor agent-durability-consumed)
+   ;; task-protocol STEP-SCOPE: steps consumed across calls (0.4.1).
+   (scope :initform (make-step-scope) :reader agent-durability-scope)
    (bound-p :initform nil :accessor agent-durability-bound-p)))
 
 (defun agent-durability-p (x)
@@ -29,9 +30,7 @@
   (check-type durability agent-durability)
   (unless (agent-durability-bound-p durability)
     (with-durable-task ((agent-durability-task durability)
-                        (agent-durability-journal durability))
-      (setf (agent-durability-consumed durability)
-            task-protocol::*consumed-steps*))
+                        (agent-durability-journal durability)))
     (setf (agent-durability-bound-p durability) t))
   durability)
 
@@ -59,11 +58,9 @@
 
 (defun call-with-agent-durability (durability thunk)
   (let ((*journal* (agent-durability-journal durability))
-        (*task* (agent-durability-task durability))
-        (task-protocol::*consumed-steps* (agent-durability-consumed durability)))
-    (unwind-protect (funcall thunk)
-      (setf (agent-durability-consumed durability)
-            task-protocol::*consumed-steps*))))
+        (*task* (agent-durability-task durability)))
+    (with-step-scope ((agent-durability-scope durability))
+      (funcall thunk))))
 
 (defun %find-exact-step (journal task name idempotency-key)
   "Match NAME + IDEMPOTENCY-KEY exactly. Do not fall back to name-only —
@@ -93,7 +90,7 @@
                                         (agent-durability-task durability)
                                         name idempotency-key)))
        (when recorded
-         (push recorded task-protocol::*consumed-steps*)
+         (consume-recorded-step recorded)
          (values t (step-result recorded)))))))
 
 (defun record-durable-step (durability name result &key idempotency-key)
@@ -107,7 +104,7 @@
             (existing (%find-exact-step journal task name idempotency-key)))
        (cond
          (existing
-          (push existing task-protocol::*consumed-steps*)
+          (consume-recorded-step existing)
           (step-result existing))
          (t
           (let ((event (make-instance 'step-completed
@@ -117,7 +114,7 @@
                                       :idempotency-key idempotency-key)))
             (append-event journal event)
             (apply-event task event)
-            (push event task-protocol::*consumed-steps*)
+            (consume-recorded-step event)
             (step-result event))))))))
 
 (defun durable-wait-input (durability &key prompt)

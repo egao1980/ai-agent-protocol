@@ -27,7 +27,7 @@
     ((null prefs) nil)
     ((stringp prefs) prefs)
     ((typep prefs 'mcp-protocol:mcp-model-preferences)
-     (%hint-name (mcp-protocol::mcp-model-preferences-hints prefs)))
+     (%hint-name (mcp-protocol:mcp-model-preferences-hints prefs)))
     ((hash-table-p prefs)
      (%hint-name (or (gethash "hints" prefs) (gethash "name" prefs))))
     ((or (vectorp prefs) (listp prefs))
@@ -44,7 +44,7 @@
 (defun %sampling-model (params)
   (cond
     ((typep params 'mcp-protocol:mcp-sampling-request)
-     (%hint-name (mcp-protocol::mcp-sampling-request-model-preferences params)))
+     (%hint-name (mcp-protocol:mcp-sampling-request-model-preferences params)))
     (t
      (or (mcp-protocol:param params "model")
          (%hint-name (mcp-protocol:param params "modelPreferences"))))))
@@ -74,7 +74,7 @@ as given), audio → \"[audio omitted]\", else its text."
                                 :data (mcp-protocol:param item "data")))
           ((equal type "audio")
            (make-llm-text-part :text "[audio omitted]"))
-          (t (make-llm-text-part :text (llm-protocol::%content-text item))))))
+          (t (make-llm-text-part :text (llm-protocol:content-text item))))))
 
 (defun %cap-max-tokens (requested cap)
   "min(REQUESTED, CAP); CAP when REQUESTED is absent; REQUESTED (as 0.2) when CAP is NIL."
@@ -84,33 +84,33 @@ as given), audio → \"[audio omitted]\", else its text."
 
 (defun %mcp-message->turn (msg)
   (let* ((typed (typep msg 'mcp-protocol:mcp-sampling-message))
-         (content (cond (typed (mcp-protocol::mcp-sampling-message-content msg))
+         (content (cond (typed (mcp-protocol:mcp-sampling-message-content msg))
                         ((hash-table-p msg) (mcp-protocol:param msg "content")))))
     (cond
       ((some #'%media-item-p (%content-items content))
        ;; 0.3.0: image / audio content (MCP's mimeType)
        (make-llm-turn
-        :role (llm-protocol::%role
+        :role (llm-protocol:coerce-role
                (or (if typed
-                       (mcp-protocol::mcp-sampling-message-role msg)
+                       (mcp-protocol:mcp-sampling-message-role msg)
                        (mcp-protocol:param msg "role"))
                    :user))
         :parts (mapcar #'%content-item->part (%content-items content))))
       (typed
        (make-llm-turn
-        :role (llm-protocol::%role
-               (or (mcp-protocol::mcp-sampling-message-role msg) :user))
+        :role (llm-protocol:coerce-role
+               (or (mcp-protocol:mcp-sampling-message-role msg) :user))
         :parts (list (make-llm-text-part
-                      :text (llm-protocol::%content-text content)))))
+                      :text (llm-protocol:content-text content)))))
       (t (coerce-turn msg)))))
 
 (defun %sampling-turns (params)
   (let* ((raw (if (typep params 'mcp-protocol:mcp-sampling-request)
-                  (mcp-protocol::mcp-sampling-request-messages params)
+                  (mcp-protocol:mcp-sampling-request-messages params)
                   (mcp-protocol:param params "messages")))
          (turns (mapcar #'%mcp-message->turn (if (typep raw 'sequence) (coerce raw 'list) (list raw))))
          (sys (if (typep params 'mcp-protocol:mcp-sampling-request)
-                  (mcp-protocol::mcp-sampling-request-system-prompt params)
+                  (mcp-protocol:mcp-sampling-request-system-prompt params)
                   (or (mcp-protocol:param params "systemPrompt")
                       (mcp-protocol:param params "system")))))
     (if (and sys (plusp (length (string sys))))
@@ -120,13 +120,13 @@ as given), audio → \"[audio omitted]\", else its text."
 (defun %sampling-settings (params &optional max-tokens)
   (make-llm-settings
    :temperature (%sampling-slot params "temperature"
-                                #'mcp-protocol::mcp-sampling-request-temperature)
+                                #'mcp-protocol:mcp-sampling-request-temperature)
    :max-tokens (%cap-max-tokens
                 (%sampling-slot params "maxTokens"
-                                #'mcp-protocol::mcp-sampling-request-max-tokens)
+                                #'mcp-protocol:mcp-sampling-request-max-tokens)
                 max-tokens)
    :stop (%sampling-slot params "stopSequences"
-                         #'mcp-protocol::mcp-sampling-request-stop-sequences)))
+                         #'mcp-protocol:mcp-sampling-request-stop-sequences)))
 
 (defun %stop-reason (finish)
   (case finish
@@ -158,9 +158,9 @@ account for the sample's usage without wrapping BACKEND."
                       :model model
                       :settings (%sampling-settings params max-tokens)
                       :tools (%sampling-slot params "tools"
-                                             #'mcp-protocol::mcp-sampling-request-tools)
+                                             #'mcp-protocol:mcp-sampling-request-tools)
                       :tool-choice (%sampling-slot params "toolChoice"
-                                                   #'mcp-protocol::mcp-sampling-request-tool-choice))))
+                                                   #'mcp-protocol:mcp-sampling-request-tool-choice))))
       (when on-response
         (funcall on-response params response))
       (llm-response->mcp-create-message response model))))
