@@ -87,8 +87,9 @@ empty text, as it always did."
 (override per run with settings extra :max-steps-prompt).")
 
 (defun %tool-step-key (run inv)
-  ;; Segmented: local models reuse call ids (call_0) across continuations.
-  (%segment-key run (format nil "tool/~a" (agent-invocation-id inv))))
+  ;; Step and segment in the key: local models reuse call ids (call_0) across
+  ;; steps and continuations (#72). %CALL-KEYS also gives the older form.
+  (first (%call-keys run "tool" inv)))
 
 (defun %finish (run reason callback)
   (when (member reason '(:approval :deferred) :test #'eq)
@@ -385,9 +386,18 @@ Rich entries whose tool turn is gone are pruned first (#43)."
   (%emit-invocation run inv))
 
 (defun %approve-offered (run inv &optional rules)
-  (setf (agent-invocation-status inv) :approved)
-  (%journal-approval run inv rules)
-  (%emit-invocation run inv))
+  "Approve INV from an APPROVE / APPROVE-ALWAYS restart. A call the rules deny
+now (a handler changed its arguments, #70) is refused instead. → T when
+approved."
+  (cond ((%denied-on-approval-p run inv)
+         (%journal-denial run inv)
+         (%emit-invocation run inv)
+         nil)
+        (t
+         (setf (agent-invocation-status inv) :approved)
+         (%journal-approval run inv rules)
+         (%emit-invocation run inv)
+         t)))
 
 (defun %offer-approval (run inv)
   (when (eq (agent-invocation-status inv) :proposed)
@@ -398,15 +408,16 @@ Rich entries whose tool turn is gone are pruned first (#43)."
         (%approve-offered run inv))
       (approve-always ()
         :report "Approve it and allow matching calls for the rest of the run"
-        (let ((rules (%always-rules run inv)))
-          (setf (agent-invocation-status inv) :approved)
-          (unwind-protect
-               (setf rules (%remember-approval run inv rules))
-            (%approve-offered run inv rules))
-          (when rules
-            (dolist (other (%proposed-invocations run))
-              (when (%now-allowed-p run other)
-                (%approve-offered run other))))))
+        (unless (%denied-on-approval-p run inv)
+          (let ((rules (%always-rules run inv)))
+            (setf (agent-invocation-status inv) :approved)
+            (unwind-protect
+                 (setf rules (%remember-approval run inv rules))
+              (%approve-offered run inv rules))
+            (when rules
+              (dolist (other (%proposed-invocations run))
+                (when (%now-allowed-p run other)
+                  (%approve-offered run other)))))))
       (deny (&optional feedback &key (by :user))
         :report "Deny the tool invocation"
         :interactive %read-approval-feedback
@@ -515,7 +526,7 @@ an AGENT-TOOL-OUTPUT, or anything else (printed)."
 (defun %invoke-one-tool (run inv done fail)
   (let ((key (%tool-step-key run inv)))
     (multiple-value-bind (hit plist)
-        (%durable-step-replayed run "tool" :idempotency-key key)
+        (%durable-call-replayed run "tool" (%call-keys run "tool" inv))
       (cond
         (hit
          (when (agent-run-journal-state run)
@@ -593,6 +604,23 @@ an AGENT-TOOL-OUTPUT, or anything else (printed)."
                                                        (funcall fail c))
                                                       (t (funcall done)))))))))))
 
+(defun %supersede-step-calls (run invs handoff)
+  "Settle every call of INVS still open (approved, asked, deferred, a second
+handoff) when HANDOFF takes the run: an error result saying the handoff
+superseded it, so each tool call has its result before the next GENERATE and
+nothing of the old agent's step runs later (#71)."
+  (let ((to (ai-agent-name (agent-invocation-source handoff))))
+    (dolist (inv invs)
+      (when (and (not (eq inv handoff))
+                 (member (agent-invocation-status inv)
+                         '(:approved :proposed :deferred :handoff) :test #'eq))
+        (setf (agent-invocation-status inv) :error
+              (agent-invocation-error-p inv) t
+              (agent-invocation-result inv)
+              (format nil "Not run: the handoff to ~a in the same step took over the run. ~
+                           Call it again if it is still needed." to))
+        (%emit-invocation run inv)))))
+
 (defun %on-generate (run response callback error-callback)
   (handler-case
       (progn
@@ -636,7 +664,11 @@ an AGENT-TOOL-OUTPUT, or anything else (printed)."
                              (format nil "handed off to ~a"
                                      (ai-agent-name (agent-invocation-source handoff))))
                        (%emit-invocation run handoff)
-                       (%append-invocation-turn run handoff)
+                       ;; #71: the other calls of the step get their result now; none runs
+                       ;; under the new agent.
+                       (%supersede-step-calls run invs handoff)
+                       (dolist (inv invs)
+                         (%append-invocation-turn run inv))
                        (%tick-run run callback error-callback))
                      (let ((ready (remove-if-not
                                    (lambda (i)

@@ -129,7 +129,7 @@ it). COUNTER's car counts generate calls."
     (make-mock-llm-backend
      :handler (lambda (b turns &rest args &key &allow-other-keys)
                 (declare (ignore b))
-                (let ((r (apply (llm-protocol::mock-llm-handler inner) inner turns args)))
+                (let ((r (apply (llm-protocol:mock-llm-handler inner) inner turns args)))
                   (make-llm-response
                    :parts (cons (make-llm-thinking-part
                                  :text "pondering"
@@ -166,7 +166,7 @@ it). COUNTER's car counts generate calls."
     (let* ((n (list 0))
            (cn (list 0))
            (backend (make-mock-llm-backend
-                     :handler (llm-protocol::mock-llm-handler (%echo-tool-backend n))
+                     :handler (llm-protocol:mock-llm-handler (%echo-tool-backend n))
                      :compactor (lambda (turns &key instructions)
                                   (declare (ignore turns instructions))
                                   (format nil "PROVIDER-SUM-~d" (incf (car cn))))))

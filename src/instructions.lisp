@@ -57,7 +57,11 @@ table).")
 
 (defun %argument-paths (arguments)
   (typecase arguments
-    (string (%json-path-values arguments))
+    (string
+     ;; JSON text through llm-protocol / json-protocol (no backend bound, or
+     ;; not an object → no paths). #74: no private JSON scanner.
+     (let ((parsed (try-parse-json-output arguments)))
+       (and (hash-table-p parsed) (%argument-paths parsed))))
     (hash-table (loop for k being the hash-keys of arguments using (hash-value v)
                       when (and (or (stringp k) (symbolp k)) (%path-key-p k))
                         append (%string-values v)))
@@ -66,64 +70,6 @@ table).")
                      when (and (symbolp k) (%path-key-p k))
                        append (%string-values v))))
     (t nil)))
-
-;;; Shallow scan of a JSON object string: "key": "value" or "key": ["a", "b"]
-;;; for keys in *INSTRUCTION-PATH-KEYS*. Malformed input yields what was found
-;;; before the problem; it is a hint, not a parser.
-
-(defun %json-string-at (s i)
-  "S[I] is a double quote → (values string next-index) or NIL."
-  (let ((n (length s)))
-    (when (and (< i n) (char= (char s i) #\"))
-      (with-output-to-string (o)
-        (loop with j = (1+ i)
-              while (< j n)
-              do (let ((c (char s j)))
-                   (cond ((char= c #\")
-                          (return-from %json-string-at
-                            (values (get-output-stream-string o) (1+ j))))
-                         ((and (char= c #\\) (< (1+ j) n))
-                          (let ((e (char s (1+ j))))
-                            (write-char (case e (#\n #\Newline) (#\t #\Tab) (t e)) o))
-                          (incf j 2))
-                         (t (write-char c o) (incf j)))))
-        (return-from %json-string-at nil)))))
-
-(defun %skip-ws (s i)
-  (or (position-if-not (lambda (c) (member c '(#\Space #\Tab #\Newline #\Return))) s
-                       :start (min i (length s)))
-      (length s)))
-
-(defun %json-path-values (s)
-  (let ((out '()) (i 0) (n (length s)))
-    (loop
-      (let ((q (position #\" s :start (min i n))))
-        (unless q (return))
-        (multiple-value-bind (key next) (%json-string-at s q)
-          (unless key (return))
-          (let ((j (%skip-ws s next)))
-            (cond
-              ((and (< j n) (char= (char s j) #\:) (%path-key-p key))
-               (let ((k (%skip-ws s (1+ j))))
-                 (cond
-                   ((and (< k n) (char= (char s k) #\"))
-                    (multiple-value-bind (v after) (%json-string-at s k)
-                      (unless v (return))
-                      (push v out)
-                      (setf i after)))
-                   ((and (< k n) (char= (char s k) #\[))
-                    (let ((m (%skip-ws s (1+ k))))
-                      (loop while (and (< m n) (char= (char s m) #\"))
-                            do (multiple-value-bind (v after) (%json-string-at s m)
-                                 (unless v (return))
-                                 (push v out)
-                                 (setf m (%skip-ws s after))
-                                 (when (and (< m n) (char= (char s m) #\,))
-                                   (setf m (%skip-ws s (1+ m))))))
-                      (setf i m)))
-                   (t (setf i k)))))
-              (t (setf i next)))))))
-    (nreverse out)))
 
 ;;; --- configuration ----------------------------------------------------------
 

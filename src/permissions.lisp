@@ -414,6 +414,12 @@ deny it; the model gets a TOOL-PERMISSION-DENIED result."
                                           :feedback (and rule (permission-rule-feedback rule))))
       t)))
 
+(defun %denied-on-approval-p (run inv)
+  "T after recording INV as denied when the rules or a policy deny it now. An
+approval reply runs this first: the arguments may have changed since the call
+was asked (AG-UI editedArgs), and a deny always wins over an approval (#70)."
+  (%permission-denied-p run inv (agent-invocation-source inv)))
+
 (defun %emit-denial (run inv condition by)
   "The :PERMISSION event of a denial: (:invocation INV :condition CONDITION
 :decision D :by BY), D being TOOL-PERMISSION-DENIED-DECISION (#35)."

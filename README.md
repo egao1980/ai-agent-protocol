@@ -41,13 +41,13 @@ Context across hops (0.20.0): symbols in `*propagated-specials*` are captured wh
 ;; ⇒ "echo: hi"
 ```
 
-CL tools: `function-tool` / `define-agent-tool`. Nested agent in `:tools` = one peer tool. `:handoffs` = specialist replaces `agent-run-agent` and continues the same turns. `defagent` → `defclass` + `:default-initargs`.
+CL tools: `function-tool` / `define-agent-tool`. Nested agent in `:tools` = one peer tool. `:handoffs` = specialist replaces `agent-run-agent` and continues the same turns. Other calls of the handoff's step are not run: each gets an error result saying the handoff took over (0.23.3, #71). `defagent` → `defclass` + `:default-initargs`.
 
 Optional [`conversation-protocol`](https://github.com/egao1980/conversation-protocol) `:memory` — `prepare-agent-turns` recalls, terminal finish remembers (`:replace t`). Session is `:session` on the agent or `run-ai-agent`. Approval / deferred pauses do not persist.
 
 Optional [`steer-protocol`](https://github.com/egao1980/steer-protocol) `:steering` — rules / `SKILL.md` skills (not A2A `agent-skill`). Applied after recall; merged into the system turn. `make-skill-tool-source` is a thin tool source that lists `skill-tools` and dispatches `skill-tool-fn` (same shape as `make-mcp-tool-source`).
 
-Optional `task-protocol` `:durability` (`ai-agent-protocol/durability`) — each `generate` and tool invocation is a `with-durable-step` (idempotency key per step). HITL approve/deny journals `wait-input`; `run-ai-agent` with the same journal replays completed steps and continues. Crashes resume mid-run.
+Optional `task-protocol` `:durability` (`ai-agent-protocol/durability`) — each `generate` and tool invocation is a `with-durable-step` (idempotency key per step). HITL approve/deny journals `wait-input`; `run-ai-agent` with the same journal replays completed steps and continues. Crashes resume mid-run. Tool and hitl records are keyed `tool/<step>/<call id>` and `hitl/<step>/<call id>` (0.23.3, #72): models that number calls `call_0` every step get each call run and asked. Journals written before read their old `tool/<call id>` keys as before.
 
 #### Durable run state: subagents, inbox, instructions
 
@@ -134,6 +134,8 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
 - **Who decided** (0.13). A rejection reads "the user rejected the request" by default. A program that denies on its own says so with `:by`: `(invoke-deny c "Allow it with --allowed-tools." :by :unattended)` (headless run, no one to ask: "approval is not available (no one can be asked)") or `:by :policy` (a hook or policy: "permission denied"); same keyword on `invoke-deny-all` and `deny-invocation`. `tool-permission-denied-decision` is `:rejected`, `:unattended` or `:deny` (`denial-decision` maps `:by`), so a product can specialize `tool-failure-text` to word it.
 - **Durable, whichever path decided.** The restarts (`invoke-approve`, `invoke-approve-always`, `invoke-deny`, `invoke-deny-all`) journal their decision under the call's hitl key exactly like `approve-invocation` / `deny-invocation`, so a durable replay restores it and the `agent-approval-required` handler does not run again. Replay puts journaled always rules back on the run but does not re-save them to the store: `save-permission-rule` ran when the decision was made, before it was journaled, and re-saving could bring back a rule the product has since removed.
 - **AG-UI.** `ai-agent-protocol/ag-ui` tool-call interrupts advertise the replies in their `responseSchema` (`approved`, `editedArgs`, `always`, `rejectAll`, `feedback`) and in `metadata.replies` (`["once","always","reject","rejectAll"]`). `apply-resume` maps `{"approved":true,"always":true}` to `approve-invocation :always t`, `feedback` on a rejection to `deny-invocation :feedback`, and `{"rejectAll":true}` on any entry to `deny-invocation :all t`: every open interrupt is rejected (the others may be left out of the resume). Always replies are applied after the other entries, so they never override an explicit answer.
+- **Approval re-checks the rules** (0.23.3, #70). `approve-invocation` and the approve restarts evaluate the rules and policies again on the call's current arguments. A call whose `editedArgs` (or a handler's change) a deny rule refuses is denied (`tool-permission-denied` result), not run.
+- **AG-UI input is untrusted** (0.23.3, #73). A client `system` or `developer` message becomes a user turn, so the agent's own instructions stay the first (system) turn. A resumed AG-UI stream starts with `RUN_STARTED` for the resume input's `runId`, and a resume `apply-resume` refuses ends in `RUN_ERROR` (#74).
 
 ```lisp
 (let ((store (make-in-memory-permission-rule-store)))

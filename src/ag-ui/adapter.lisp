@@ -298,10 +298,21 @@
     (llm-protocol:coerce-turn h)))
 
 (defun ag-ui-input-turns (input)
-  "Full `run-agent-input` messages as LLM turns. Empty → last-user-text fallback."
+  "Full `run-agent-input` messages as LLM turns. Empty → last-user-text fallback.
+
+The history comes from the client and is untrusted: a client `system` or
+`developer` message becomes a :user turn, so it never replaces the agent's
+own instructions (PREPARE-AGENT-TURNS puts those first, #73). Tool results
+and assistant tool calls in it are taken as the client sent them."
   (let ((msgs (ag-ui-protocol:run-agent-input-messages input)))
     (if (and msgs (plusp (length msgs)))
-        (map 'list #'ag-ui-message->turn msgs)
+        (map 'list (lambda (msg)
+                     (let ((turn (ag-ui-message->turn msg)))
+                       (if (eq :system (llm-protocol:llm-turn-role turn))
+                           (llm-protocol:make-llm-turn :role :user
+                                                       :parts (llm-protocol:llm-turn-parts turn))
+                           turn)))
+             msgs)
         (list (llm-protocol:user-turn (ag-ui-protocol:last-user-text input))))))
 
 (defun start-ag-ui-agent-run (ai-agent input &key settings on-event
@@ -330,7 +341,7 @@
 
 (defun %payload-field (entry key)
   "KEY of a resolved ENTRY's payload object, or NIL."
-  (let ((payload (ag-ui-protocol:event-field entry 'ag-ui-protocol::payload)))
+  (let ((payload (%slot #'ag-ui-protocol:resume-payload entry)))
     (and (equal (ag-ui-protocol:resume-status entry) "resolved")
          (hash-table-p payload)
          (gethash key payload))))
@@ -372,7 +383,7 @@
    applied after the other entries, so an explicit answer for a call is never
    overridden by another call's always rule."
   (let* ((interrupts (run-interrupts run))
-         (entries (coerce (or (ag-ui-protocol:event-field input 'ag-ui-protocol::resume)
+         (entries (coerce (or (%slot #'ag-ui-protocol:run-agent-input-resume input)
                               #())
                           'list))
          (reject-all (find-if #'%resume-reject-all-p entries))
@@ -412,16 +423,20 @@
 
 (defun resume-ag-ui-agent-run (run input &key on-event)
   "Answer RUN's open interrupts from INPUT and continue it, encoding AG-UI
-   events onto ON-EVENT. The resumed run re-uses the original tool call ids, so
-   it emits TOOL_CALL_RESULT without re-proposing the call."
+   events onto ON-EVENT. The stream starts with RUN_STARTED for INPUT's runId
+   (#74); a resume APPLY-RESUME refuses is a RUN_ERROR, and its condition is
+   signalled on. The resumed run re-uses the original tool call ids, so it
+   emits TOOL_CALL_RESULT without re-proposing the call."
   (multiple-value-bind (thread run-id) (%input-ids input)
     (let ((encoder (make-ag-ui-encoder :thread-id thread :run-id run-id
                                        :on-event on-event)))
+      (encode-agent-event encoder :started nil)
       ;; Note the ids before resuming: once the run continues they leave
       ;; `pending` and there is no way to tell them from fresh calls.
       (dolist (inv (agent-run-pending run))
         (mark-tool-resumed encoder (agent-invocation-id inv)))
-      (apply-resume run input)
+      (handler-bind ((error (lambda (c) (encode-agent-event encoder :error c))))
+        (apply-resume run input))
       (handler-case
           (resume-ai-agent run
                            :on-event (lambda (kind payload)
