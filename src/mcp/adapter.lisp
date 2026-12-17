@@ -31,7 +31,7 @@
     ((hash-table-p prefs)
      (%hint-name (or (gethash "hints" prefs) (gethash "name" prefs))))
     ((or (vectorp prefs) (listp prefs))
-     (let ((first (car (llm-protocol::%as-list prefs))))
+     (let ((first (car (coerce prefs 'list))))
        (cond
          ((null first) nil)
          ((stringp first) first)
@@ -58,7 +58,7 @@
   "MCP content (one item or a sequence of items) → a list of items."
   (cond ((null content) '())
         ((or (stringp content) (hash-table-p content)) (list content))
-        ((or (listp content) (vectorp content)) (llm-protocol::%as-list content))
+        ((or (listp content) (vectorp content)) (coerce content 'list))
         (t (list content))))
 
 (defun %media-item-p (item)
@@ -108,7 +108,7 @@ as given), audio → \"[audio omitted]\", else its text."
   (let* ((raw (if (typep params 'mcp-protocol:mcp-sampling-request)
                   (mcp-protocol::mcp-sampling-request-messages params)
                   (mcp-protocol:param params "messages")))
-         (turns (mapcar #'%mcp-message->turn (llm-protocol::%as-list raw)))
+         (turns (mapcar #'%mcp-message->turn (if (typep raw 'sequence) (coerce raw 'list) (list raw))))
          (sys (if (typep params 'mcp-protocol:mcp-sampling-request)
                   (mcp-protocol::mcp-sampling-request-system-prompt params)
                   (or (mcp-protocol:param params "systemPrompt")

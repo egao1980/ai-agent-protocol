@@ -233,8 +233,27 @@ new segment, keyed \"cN/BASE\" (#16)."
         base
         (format nil "c~d/~a" segment base))))
 
+(defun %call-keys (run kind invocation)
+  "Journal keys of INVOCATION's KIND record (\"tool\", \"hitl\") in RUN's
+current segment, newest form first: KIND/STEP/ID, then KIND/ID as journals
+before 0.23.3 wrote it. The step is in the key because models reuse call ids
+across steps (call_0 every step, #72)."
+  (let ((id (agent-invocation-id invocation)))
+    (list (%segment-key run (format nil "~a/~d/~a" kind
+                                    (if run (agent-run-step run) 0) id))
+          (%segment-key run (format nil "~a/~a" kind id)))))
+
+(defun %durable-call-replayed (run name keys)
+  "(values T result) for the first of KEYS (see %CALL-KEYS) journaled as
+step NAME."
+  (dolist (key keys (values nil nil))
+    (multiple-value-bind (hit result)
+        (%durable-step-replayed run name :idempotency-key key)
+      (when hit
+        (return (values t result))))))
+
 (defun %durable-hitl-key (run invocation)
-  (%segment-key run (format nil "hitl/~a" (agent-invocation-id invocation))))
+  (first (%call-keys run "hitl" invocation)))
 
 (defun %journal-approval (run inv &optional rules)
   "Journal an approval of INV (with the \"always\" RULES it added) under its
@@ -270,8 +289,7 @@ reply implies the store already got its rules. Re-saving would write a store
 the product may have edited since (a rule the user revoked would come back)."
   (when (eq (agent-invocation-status inv) :proposed)
     (multiple-value-bind (hit result)
-        (%durable-step-replayed run "hitl"
-                                :idempotency-key (%durable-hitl-key run inv))
+        (%durable-call-replayed run "hitl" (%call-keys run "hitl" inv))
       (when hit
         (if (eq (getf result :decision) :approved)
             (progn
@@ -335,9 +353,20 @@ through SAVE-PERMISSION-RULE into the run's PERMISSION-RULE-STORE, and every
 other pending invocation those rules now allow is approved too. The rules only
 answer asks: a deny rule or a policy still wins.
 
+The permission rules and policies are checked again first, on the arguments
+INVOCATION has now (a caller may have replaced them, e.g. AG-UI editedArgs):
+a deny refuses it as a rule denial (TOOL-PERMISSION-DENIED result) instead of
+approving it (#70).
+
 INVOCATION is approved before the rules are saved: when SAVE-PERMISSION-RULE
 signals, it stays approved (the rules still hold for RUN), and the restarts
 SKIP-SAVE (per rule) and APPROVE-ONCE (drop the rules) are available."
+  (when (%denied-on-approval-p run invocation)
+    (setf (agent-run-pending run)
+          (remove invocation (agent-run-pending run)))
+    (%journal-denial run invocation)
+    (%emit run :invocation invocation)
+    (return-from approve-invocation run))
   (let ((rules (and always (%always-rules run invocation))))
     (setf (agent-invocation-status invocation) :approved)
     (setf (agent-run-pending run)
