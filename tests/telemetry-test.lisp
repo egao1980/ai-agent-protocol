@@ -98,16 +98,19 @@ root have a parent among SPANS."
   ;; LET-bound recording backend: the worker thread must see it too.
   (with-recording-agent-telemetry
     (with-agent-loop
-      (let* ((backend (make-mock-llm-backend
-                       :handler (%one-shot-tools
-                                 (list (make-llm-tool-call-part
-                                        :id "c1" :name "sum" :arguments "{}"))
-                                 "3")))
+      (let* ((reply (%one-shot-tools '((:id "c1" :name "sum")) "3"))
+             (backend (make-mock-llm-backend
+                       :handler (lambda (&rest args)
+                                  (telemetry-protocol:record-metric
+                                   telemetry-protocol:*telemetry-backend* "model.calls" 1)
+                                  (apply reply args))))
              (agent (make-ai-agent :name "math" :backend backend)))
         (define-agent-tool agent "sum" (:description "add") (args)
           (declare (ignore args))
           (telemetry-protocol:with-span ("inside_tool") "3"))
-        (let ((run (run-ai-agent agent "1+2")))
+        (let ((run (telemetry-protocol:with-telemetry-attributes
+                       ("tenant.id" "sales" "session.id" "s1")
+                     (run-ai-agent agent "1+2"))))
           (ok (equal "3" (agent-run-text run)))
           (let* ((spans (%tel-spans))
                  (names (%span-names spans))
@@ -121,6 +124,18 @@ root have a parent among SPANS."
                                     names))
                 "two model calls recorded")
             (ok (%one-trace-p spans) "one trace, every span parented")
+            (dolist (span spans)
+              (let ((attrs (telemetry-protocol:telemetry-span-attributes span)))
+                (ok (equal "sales" (%tel-attr attrs "tenant.id")))
+                (ok (equal "s1" (%tel-attr attrs "session.id")))))
+            (let ((metrics (telemetry-protocol:recorded-metrics
+                            telemetry-protocol:*telemetry-backend*)))
+              (ok (= 2 (count "model.calls" metrics :test #'equal
+                                                    :key #'telemetry-protocol:telemetry-metric-name)))
+              (dolist (point metrics)
+                (let ((attrs (telemetry-protocol:telemetry-metric-attributes point)))
+                  (ok (equal "sales" (%tel-attr attrs "tenant.id")))
+                  (ok (null (%tel-attr attrs "session.id"))))))
             (ok (and tool inner
                      (equal (telemetry-protocol:telemetry-span-id tool)
                             (telemetry-protocol:telemetry-span-parent-id inner)))
