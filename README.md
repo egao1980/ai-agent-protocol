@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.13.0**.
+Version **0.23.5**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -22,7 +22,9 @@ Primitive = callback + cancel token (http `send-async` shape). No Blackbird in t
 
 Context across hops (0.20.0): symbols in `*propagated-specials*` are captured where work is scheduled (onto the loop, a worker, a timer or waiter) and rebound where it runs. `*off-loop-specials*` still applies to worker thunks only.
 
-`ai-agent-protocol/telemetry` (0.2.0) pushes the telemetry-protocol context there and loads `llm-protocol/telemetry`. One `invoke_agent` span per run (subagent and agent-as-tool runs too, as children of `execute_tool`); model-call and tool spans are its children on any thread, one trace, also with a `let`-bound `*telemetry-backend*`.
+`ai-agent-protocol/telemetry` (0.2.1) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
+
+Each run creates one `invoke_agent` span. Model calls and tools appear as child spans in the same trace. Subagent and agent-as-tool runs start under `execute_tool`.
 
 ```lisp
 (asdf:load-system "ai-agent-protocol")

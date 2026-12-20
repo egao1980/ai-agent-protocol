@@ -8,7 +8,7 @@
 ;;; the run's span on any thread, with a LET-bound backend too (#59).
 
 (dolist (s '(*telemetry-backend* *tracer-provider* *redaction-policy*
-             *current-span* *current-trace-id*))
+             *current-span* *current-trace-id* *telemetry-attributes*))
   (pushnew s *propagated-specials*))
 
 (defmacro %with-current-span ((span) &body body)

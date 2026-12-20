@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.23.4"
+  :version "0.23.5"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -103,11 +103,11 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/telemetry"
-  :version "0.2.0"
+  :version "0.2.1"
   :description "GenAI semconv spans per agent run and tool invocation"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "ai-agent-protocol" "0.20.0") "telemetry-protocol"
+  :depends-on ((:version "ai-agent-protocol" "0.20.0") (:version "telemetry-protocol" "0.5.0")
                "llm-protocol/telemetry")
   :serial t
   :pathname "src/telemetry"
