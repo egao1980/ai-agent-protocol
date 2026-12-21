@@ -385,20 +385,26 @@ kept (NIL after APPROVE-ONCE)."
   (remove-if-not (lambda (i) (eq (agent-invocation-status i) :proposed))
                  (agent-run-invocations run)))
 
+(defun %decide-permission (run inv source)
+  "→ (values EFFECT RULE RESOURCES): AGENT-PERMISSION for INV as RUN decides it
+now. Records a copy of RESOURCES on INV (AGENT-INVOCATION-PERMISSION-RESOURCES).
+The only writer of that record, so it is always the last decision's (#80)."
+  (multiple-value-bind (effect rule resources)
+      (agent-permission (agent-run-agent run) source (agent-invocation-name inv)
+                        (agent-invocation-arguments inv)
+                        :context (%permission-context run))
+    (setf (slot-value inv 'permission-resources) (copy-list resources))
+    (values effect rule resources)))
+
 (defun %now-allowed-p (run inv)
   "T when INV, asked before, is now allowed (an \"always\" rule matches)."
-  (eq :allow (agent-permission (agent-run-agent run) (agent-invocation-source inv)
-                               (agent-invocation-name inv)
-                               (agent-invocation-arguments inv)
-                               :context (%permission-context run))))
+  (eq :allow (%decide-permission run inv (agent-invocation-source inv))))
 
 (defun %permission-denied-p (run inv source)
   "T after recording INV as denied when the permission rules (or a policy)
 deny it; the model gets a TOOL-PERMISSION-DENIED result."
   (multiple-value-bind (effect rule resources)
-      (agent-permission (agent-run-agent run) source (agent-invocation-name inv)
-                        (agent-invocation-arguments inv)
-                        :context (%permission-context run))
+      (%decide-permission run inv source)
     (when (eq effect :deny)
       (%refuse-invocation run inv
                           (make-condition 'tool-permission-denied
