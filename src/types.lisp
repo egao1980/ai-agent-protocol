@@ -158,6 +158,16 @@ approvals are saved and read back, or NIL. Run settings extra
                          :handler (lambda (,args)
                                     ,@body))))
 
+(defgeneric agent-invocation-permission-resources (invocation)
+  (:documentation "The resources (what TOOL-PERMISSION-RESOURCES returned) of the last
+permission decision the run took for INVOCATION before running it: the first
+check, or the re-check on an approval reply or after an \"always\" rule. Set
+before INVOKE-TOOL-ASYNC, so a tool reads it from (getf context :invocation) to
+act on exactly what was approved (e.g. to detect a link changed since the
+check). A denied invocation carries the resources of its denial. NIL when no
+check ran, or when an AGENT-PERMISSION method returned no third value: treat
+NIL as unverified. Read-only: only the run records it (0.24.0, #80)."))
+
 (defclass agent-invocation ()
   ((id :initarg :id :accessor agent-invocation-id)
    (name :initarg :name :accessor agent-invocation-name)
@@ -172,7 +182,11 @@ approvals are saved and read back, or NIL. Run settings extra
    (parts :initarg :parts :accessor agent-invocation-parts :initform nil)
    (structured :initarg :structured :accessor agent-invocation-structured :initform nil)
    ;; 0.16.1 (#51): the output asked to end the run (cleared once it has)
-   (end-run-p :initarg :end-run-p :accessor agent-invocation-end-run-p :initform nil)))
+   (end-run-p :initarg :end-run-p :accessor agent-invocation-end-run-p :initform nil)
+   ;; 0.24.0 (#80): resources of the last permission decision; written only by
+   ;; %DECIDE-PERMISSION (no initarg, no public writer)
+   (permission-resources :initform nil
+                         :reader agent-invocation-permission-resources)))
 
 (defun %fresh-call-id ()
   "\"call-\" + an RFC 9562 UUIDv7 from the secrets-protocol CSPRNG: call ids
