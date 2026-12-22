@@ -17,6 +17,11 @@
          (end (position #\" arguments :start start)))
     (subseq arguments start end)))
 
+(defvar *ran-lock* (bt:make-lock "permission-approvals-test ran"))
+(defun %record-ran (ran path)
+  (bt:with-lock-held (*ran-lock*)
+    (push path (car ran))))
+
 (defun %ask-edit-agent (ran responses &key (n (list 0)) permissions settings store)
   "Agent whose model answers RESPONSES in turn; edit asks by default and
 reports its path as the resource. RAN collects the edited paths."
@@ -31,7 +36,7 @@ reports its path as the resource. RAN collects the edited paths."
      (make-function-tool :name "edit"
                          :permission-resources (lambda (args) (list (%path-of args)))
                          :handler (lambda (args)
-                                    (push (%path-of args) (car ran))
+                                    (%record-ran ran (%path-of args))
                                     "edited")))
     agent))
 
