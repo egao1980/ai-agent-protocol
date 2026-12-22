@@ -266,6 +266,7 @@
    #:with-auto-retry-generate
    #:retry
    #:compact-and-retry
-   #:agent-invocation-permission-resources))
+   #:agent-invocation-permission-resources
+   #:observe-agent-run))
 
 (in-package #:ai-agent-protocol)

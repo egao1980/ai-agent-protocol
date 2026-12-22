@@ -385,26 +385,32 @@ kept (NIL after APPROVE-ONCE)."
   (remove-if-not (lambda (i) (eq (agent-invocation-status i) :proposed))
                  (agent-run-invocations run)))
 
-(defun %decide-permission (run inv source)
+(defun %decide-permission (run inv source &optional phase)
   "→ (values EFFECT RULE RESOURCES): AGENT-PERMISSION for INV as RUN decides it
 now. Records a copy of RESOURCES on INV (AGENT-INVOCATION-PERMISSION-RESOURCES).
-The only writer of that record, so it is always the last decision's (#80)."
+The only writer of that record, so it is always the last decision's (#80).
+PHASE (:INITIAL first check, :RECHECK approval reply or always-rule check) goes
+to OBSERVE-AGENT-RUN with :PERMISSION-DECISION."
   (multiple-value-bind (effect rule resources)
       (agent-permission (agent-run-agent run) source (agent-invocation-name inv)
                         (agent-invocation-arguments inv)
                         :context (%permission-context run))
     (setf (slot-value inv 'permission-resources) (copy-list resources))
+    (observe-agent-run run :permission-decision
+                       (list :invocation inv :effect effect :rule rule
+                             :resources (copy-list resources) :phase phase))
     (values effect rule resources)))
 
 (defun %now-allowed-p (run inv)
   "T when INV, asked before, is now allowed (an \"always\" rule matches)."
-  (eq :allow (%decide-permission run inv (agent-invocation-source inv))))
+  (eq :allow (%decide-permission run inv (agent-invocation-source inv) :recheck)))
 
-(defun %permission-denied-p (run inv source)
+(defun %permission-denied-p (run inv source &optional phase)
   "T after recording INV as denied when the permission rules (or a policy)
-deny it; the model gets a TOOL-PERMISSION-DENIED result."
+deny it; the model gets a TOOL-PERMISSION-DENIED result. PHASE is passed to
+%DECIDE-PERMISSION (:INITIAL for the first classification)."
   (multiple-value-bind (effect rule resources)
-      (%decide-permission run inv source)
+      (%decide-permission run inv source phase)
     (when (eq effect :deny)
       (%refuse-invocation run inv
                           (make-condition 'tool-permission-denied
@@ -424,7 +430,7 @@ deny it; the model gets a TOOL-PERMISSION-DENIED result."
   "T after recording INV as denied when the rules or a policy deny it now. An
 approval reply runs this first: the arguments may have changed since the call
 was asked (AG-UI editedArgs), and a deny always wins over an approval (#70)."
-  (%permission-denied-p run inv (agent-invocation-source inv)))
+  (%permission-denied-p run inv (agent-invocation-source inv) :recheck))
 
 (defun %emit-denial (run inv condition by)
   "The :PERMISSION event of a denial: (:invocation INV :condition CONDITION

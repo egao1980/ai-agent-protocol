@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.24.0"
+  :version "0.25.0"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -103,16 +103,18 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/telemetry"
-  :version "0.2.1"
-  :description "GenAI semconv spans per agent run and tool invocation"
+  :version "0.3.0"
+  :description "GenAI semconv spans per agent run and tool invocation, with the run audit trail"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "ai-agent-protocol" "0.20.0") (:version "telemetry-protocol" "0.5.0")
-               "llm-protocol/telemetry")
+  :depends-on ((:version "ai-agent-protocol" "0.25.0") (:version "telemetry-protocol" "0.5.0")
+               (:version "llm-protocol" "0.14.0") "llm-protocol/telemetry"
+               "bordeaux-threads")
   :serial t
   :pathname "src/telemetry"
   :components ((:file "package")
-               (:file "instrument"))
+               (:file "instrument")
+               (:file "audit"))
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/tests"
@@ -172,7 +174,8 @@
                (:file "backlog-018-test")
                ;; 0.23.3: 2026-12-17 review (#70-#74)
                (:file "review-fixes-test")
-               (:file "invocation-resources-test"))
+               (:file "invocation-resources-test")
+               (:file "telemetry-audit-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

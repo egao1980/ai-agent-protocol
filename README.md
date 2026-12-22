@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.24.0**.
+Version **0.25.0**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -22,9 +22,21 @@ Primitive = callback + cancel token (http `send-async` shape). No Blackbird in t
 
 Context across hops (0.20.0): symbols in `*propagated-specials*` are captured where work is scheduled (onto the loop, a worker, a timer or waiter) and rebound where it runs. `*off-loop-specials*` still applies to worker thunks only.
 
-`ai-agent-protocol/telemetry` (0.2.1) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
+`ai-agent-protocol/telemetry` (0.3.0) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
 
 Each run creates one `invoke_agent` span. Model calls and tools appear as child spans in the same trace. Subagent and agent-as-tool runs start under `execute_tool`.
+
+#### Telemetry audit trail
+
+The run's events are recorded on its `invoke_agent` span, and permission decisions add a counter (`ai_agent.permission.decisions`, by `gen_ai.tool.name` and `ai_agent.permission.effect`):
+
+- `permission` span events: the initial decision (`ai_agent.permission.phase` `"decision"`, effect `"permit"` / `"ask"` / `"forbid"`, deciding rule and resources), an approval (`"approval"`, who approved in `ai_agent.permission.by`) and a denial (`"denial"`, decision in `ai_agent.permission.decision`).
+- `retry`, `compacted`, `wrap-up`, `handoff`, `subagent`, `waiting` (plus `inbox`, `undelivered`) span events, with the event payload's scalar fields as attributes.
+- On `invoke_agent`: `gen_ai.conversation.id` (the run session), `gen_ai.agent.step`, `gen_ai.response.finish_reasons`, total `gen_ai.usage.input_tokens` / `output_tokens` (and cache tokens), and `gen_ai.usage.cost` when the model has prices. A run started under a tool call (subagent / agent-as-tool) also carries its parent `gen_ai.tool.call.id`.
+- On `execute_tool`: `gen_ai.tool.call.id`; a denied call ends `:error` with `error.type` `"permission_denied"` (other errors carry their error type too).
+- **Tool content** is off by default. Bind `ai-agent-protocol/telemetry:*capture-tool-content*` to `t` to record `gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`: values of secret-looking keys are replaced by `[REDACTED]` (`*tool-content-redactor*`, default `redact-tool-content`, follows the active redaction policy patterns) and the result is capped to `*tool-content-size-limit*` characters (default 4096).
+
+`observe-agent-run (run kind payload)` is the exported hook the loop calls for its events and the initial permission decision; the telemetry system specializes it. A paused run's span stays open across `resume-ai-agent` and ends with the terminal finish reason. Runnable demo: [`scripts/telemetry-demo.lisp`](scripts/telemetry-demo.lisp) (mock model, no network), run with `cl-repo run -- sbcl --non-interactive --no-userinit --eval '(require "asdf")' --eval '(load "scripts/telemetry-demo.lisp")'`.
 
 ```lisp
 (asdf:load-system "ai-agent-protocol")
