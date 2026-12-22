@@ -105,17 +105,18 @@
           do (incf i))
     (when (and (< i n) (member (char string i) '(#\: #\=)))
       (incf i)
-      (loop while (and (< i n) (member (char string i) '(#\Space #\Tab)))
+      (loop while (and (< i n) (member (char string i) '(#\Space #\Tab #\Newline #\Return)))
             do (incf i))
       (let ((value-start i))
         (when (< value-start n)
           (let ((q (char string value-start)))
             (if (or (char= q #\") (char= q #\'))
-                (let ((end (loop for j from (1+ value-start) below n
+                (let ((end (loop with escaped = nil
+                                 for j from (1+ value-start) below n
                                  for c = (char string j)
-                                 for escaped = nil then (and (char= c #\\) (not escaped))
                                  when (and (char= c q) (not escaped))
-                                   return j)))
+                                   return j
+                                 do (setf escaped (and (not escaped) (char= c #\\))))))
                   (values (if end (1+ end) n)
                           (format nil "~c[REDACTED]~c" q q)
                           value-start))
