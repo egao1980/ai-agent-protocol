@@ -362,7 +362,7 @@ Rich entries whose tool turn is gone are pruned first (#43)."
            (setf (agent-invocation-status inv) :error
                  (agent-invocation-error-p inv) t
                  (agent-invocation-result inv) (%unknown-tool-text run name)))))
-      ((%permission-denied-p run inv source))
+      ((%permission-denied-p run inv source :initial))
       ((not (tool-executable-p source name :context (%run-tool-context run)))
        (setf (agent-invocation-status inv) :deferred))
       ((agent-approve-p (agent-run-agent run) source name args

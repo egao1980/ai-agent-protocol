@@ -89,7 +89,17 @@ see *PROPAGATED-SPECIALS* as here."
       (when err (error err))
       result)))
 
+(defgeneric observe-agent-run (run kind payload)
+  (:documentation "Extension point for optional instrumentation of a run.
+%EMIT calls it for every run event (KIND PAYLOAD as ON-EVENT), and permission
+checks call it with :PERMISSION-DECISION for the initial decision on each
+invocation. The default method does nothing.")
+  (:method (run kind payload)
+    (declare (ignore run kind payload))
+    nil))
+
 (defun %emit (run kind payload)
+  (observe-agent-run run kind payload)
   (when (and (eq kind :part) (agent-run-on-part run))
     (funcall (agent-run-on-part run) payload))
   (when (agent-run-on-event run)
