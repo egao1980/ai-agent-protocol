@@ -308,6 +308,16 @@
                      tool
                      ai-agent-protocol/telemetry:+gen-ai-tool-call-result+))))))))
 
+(deftest tool-redaction-quoted-values
+  (flet ((redact (s) (ai-agent-protocol/telemetry:redact-tool-content s)))
+    (let ((expected "{\"password\":\"[REDACTED]\",\"n\":1}"))
+      (ok (equal expected (redact "{\"password\":\"a\\\"tail\",\"n\":1}")))
+      (ok (equal expected (redact "{\"password\":\"a\\\\\",\"n\":1}"))))
+    (ok (equal (format nil "{\"password\":~C~% \"[REDACTED]\"}" #\Return)
+               (redact (format nil "{\"password\":~C~% \"secret\"}" #\Return))))
+    (ok (equal "password='[REDACTED]'" (redact "password='one\\'two'")))
+    (ok (equal "password=\"[REDACTED]\"" (redact "password=\"unterminated\\\"tail")))))
+
 (deftest tool-content-capture-redacts-and-caps
   (ok (equal "{\"password\":\"[REDACTED]\",\"max_tokens\":100}"
              (ai-agent-protocol/telemetry:redact-tool-content

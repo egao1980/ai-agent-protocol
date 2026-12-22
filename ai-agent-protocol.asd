@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.25.0"
+  :version "0.25.1"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -103,7 +103,7 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/telemetry"
-  :version "0.3.0"
+  :version "0.3.1"
   :description "GenAI semconv spans per agent run and tool invocation, with the run audit trail"
   :author "Nikolai Matiushev"
   :license "MIT"
