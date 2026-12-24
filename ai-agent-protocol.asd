@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.25.1"
+  :version "0.25.2"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -65,7 +65,7 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/ag-ui"
-  :version "0.3.1"
+  :version "0.3.2"
   :description "Streaming encoder from ai-agent on-event to AG-UI events"
   :author "Nikolai Matiushev"
   :license "MIT"
