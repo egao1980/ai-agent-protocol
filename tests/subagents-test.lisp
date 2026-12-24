@@ -228,6 +228,24 @@
     (ok (string= "call-" (subseq a 0 5)))
     (ok (char= #\7 (char a 19)))))
 
+(deftest no-ironclad-in-the-core
+  ;; #95: call ids come from secrets-protocol's OS source (0.4.0); ironclad is
+  ;; too slow to load for the tools that use this system (lisp-mcp/agent)
+  (let ((seen '()))
+    (labels ((walk (name)
+               (unless (member name seen :test #'string=)
+                 (let ((system (asdf:find-system name nil)))
+                   (when system
+                     (push name seen)
+                     (dolist (spec (asdf:system-depends-on system))
+                       (let ((dependency (cond ((stringp spec) spec)
+                                               ((and (consp spec) (eq (first spec) :version)) (second spec)))))
+                         (when (stringp dependency) (walk dependency)))))))))
+      (walk "ai-agent-protocol"))
+    (ok (< 3 (length seen)) "a load closure")
+    (ok (notany (lambda (name) (search "ironclad" name)) seen)
+        (format nil "no ironclad in ~{~A~^ ~}" seen))))
+
 (deftest glob-match-p-is-linear
   (ok (glob-match-p "a*b?d" "a/x/bcd"))
   (ok (not (glob-match-p "a*b" "a/x/bc")))
