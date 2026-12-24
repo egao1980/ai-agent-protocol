@@ -1,13 +1,12 @@
 (defsystem "ai-agent-protocol"
-  :version "0.25.2"
+  :version "0.25.3"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "llm-protocol" "0.11.1") "event-protocol" "bordeaux-threads"
                (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
                ;; 0.21.0: call ids (UUIDv7), escaped prompt-tag attributes
-               (:version "secrets-protocol" "0.1.3") "crypto-backend-ironclad"
-               (:version "xml-protocol" "0.2.0"))
+               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0"))
   :properties (:cl-repo
                (:ci (:with ("ai-agent-protocol/mcp"
                             "ai-agent-protocol/policy"
