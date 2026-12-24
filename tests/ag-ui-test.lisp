@@ -308,6 +308,75 @@
       (ok (find "TEXT_MESSAGE_CONTENT" types :test #'equal))
       (ok (equal "RUN_FINISHED" (car (last types)))))))
 
+;;; #87: run events with no AG-UI counterpart are skipped, not an ECASE error.
+
+(deftest ag-ui-encoder-skips-kinds-without-an-ag-ui-event
+  (dolist (kind '(:retry :compacted :wrap-up :permission :subagent :waiting
+                  :inbox :undelivered :a-kind-added-later))
+    (let ((encoder (ai-agent-protocol/ag-ui:make-ag-ui-encoder
+                    :thread-id "t1" :run-id "r1")))
+      (ok (eq encoder
+              (ai-agent-protocol/ag-ui:encode-agent-event encoder kind nil))
+          (format nil "~s is accepted" kind))
+      (ok (null (ai-agent-protocol/ag-ui:ag-ui-encoder-events encoder))
+          (format nil "~s encodes to no AG-UI event" kind)))))
+
+(deftest ag-ui-run-survives-a-generate-retry
+  (with-agent-loop
+    (let* ((agent (make-ai-agent
+                   :name "x"
+                   :backend (make-mock-llm-backend
+                             :handler (%scripted
+                                       (lambda () (error 'llm-transport-error :kind :reset))
+                                       (%resp "back")))
+                   :settings (make-agent-settings
+                              :timeout 20
+                              :extra (list :retry-policy
+                                           (make-retry-policy :base-delay 0
+                                                              :max-delay 0)))))
+           (events (funcall (ai-agent-protocol/ag-ui:make-ai-agent-ag-ui-handler agent)
+                            (%ag-ui-input "hi")))
+           (types (%event-types events)))
+      (ok (equal "RUN_STARTED" (first types)))
+      (ok (find "TEXT_MESSAGE_CONTENT" types :test #'equal))
+      (ok (not (find "RUN_ERROR" types :test #'equal)))
+      (ok (equal "RUN_FINISHED" (car (last types)))))))
+
+(deftest ag-ui-run-survives-a-compaction
+  ;; Before #87 the :compacted event fell through the encoder's ECASE inside
+  ;; the loop and the run never finished (await timeout).
+  (with-agent-loop
+    (let* ((backend (make-mock-llm-backend
+                     :handler (lambda (b turns &key &allow-other-keys)
+                                (declare (ignore b))
+                                (if (find-if #'conversation-protocol:summary-turn-p turns)
+                                    (%resp "fits now")
+                                    (error 'llm-context-overflow
+                                           :status 400
+                                           :message "prompt is too long")))))
+           (mem (conversation-protocol:make-summary-memory :backend (%summarizer)
+                                                           :tail-tokens 1))
+           (agent (make-ai-agent :name "x" :backend backend
+                                 :settings (make-agent-settings
+                                            :timeout 5
+                                            :extra (list :compaction mem))))
+           (input (ag-ui-protocol:make-run-agent-input
+                   :thread-id "t" :run-id "r"
+                   :messages (list
+                              (ag-ui-protocol:make-ag-ui-message
+                               :id "1" :role "user" :content "first")
+                              (ag-ui-protocol:make-ag-ui-message
+                               :id "2" :role "assistant" :content "ack")
+                              (ag-ui-protocol:make-ag-ui-message
+                               :id "3" :role "user" :content "second"))))
+           (types (%event-types
+                   (funcall (ai-agent-protocol/ag-ui:make-ai-agent-ag-ui-handler agent)
+                            input))))
+      (ok (equal "RUN_STARTED" (first types)))
+      (ok (find "TEXT_MESSAGE_CONTENT" types :test #'equal))
+      (ok (not (find "RUN_ERROR" types :test #'equal)))
+      (ok (equal "RUN_FINISHED" (car (last types)))))))
+
 (deftest ag-ui-passes-message-history
   (with-agent-loop
     (let* ((seen nil)

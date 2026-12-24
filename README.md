@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.25.1**.
+Version **0.25.2**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -151,6 +151,7 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
 - **AG-UI.** `ai-agent-protocol/ag-ui` tool-call interrupts advertise the replies in their `responseSchema` (`approved`, `editedArgs`, `always`, `rejectAll`, `feedback`) and in `metadata.replies` (`["once","always","reject","rejectAll"]`). `apply-resume` maps `{"approved":true,"always":true}` to `approve-invocation :always t`, `feedback` on a rejection to `deny-invocation :feedback`, and `{"rejectAll":true}` on any entry to `deny-invocation :all t`: every open interrupt is rejected (the others may be left out of the resume). Always replies are applied after the other entries, so they never override an explicit answer.
 - **Approval re-checks the rules** (0.23.3, #70). `approve-invocation` and the approve restarts evaluate the rules and policies again on the call's current arguments. A call whose `editedArgs` (or a handler's change) a deny rule refuses is denied (`tool-permission-denied` result), not run.
 - **AG-UI input is untrusted** (0.23.3, #73). A client `system` or `developer` message becomes a user turn, so the agent's own instructions stay the first (system) turn. A resumed AG-UI stream starts with `RUN_STARTED` for the resume input's `runId`, and a resume `apply-resume` refuses ends in `RUN_ERROR` (#74).
+- **AG-UI encoder skips kinds it has no event for** (0.25.2, `/ag-ui` 0.3.2, #87). `encode-agent-event` encodes `:started` `:step` `:part` `:response` `:invocation` `:handoff` `:finished` `:error`; any other kind (`:retry`, `:compacted`, `:permission`, `:inbox`, `:waiting`, …) encodes to nothing. Before, it signalled from inside the run: a compaction during an AG-UI run left the run waiting until its timeout.
 
 ```lisp
 (let ((store (make-in-memory-permission-rule-store)))

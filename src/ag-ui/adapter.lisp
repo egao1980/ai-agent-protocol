@@ -248,8 +248,12 @@
                   :message (princ-to-string payload))))
 
 (defun encode-agent-event (encoder kind payload)
-  "Map one agent on-event (KIND PAYLOAD) to zero or more AG-UI events."
-  (ecase kind
+  "Map one agent on-event (KIND PAYLOAD) to zero or more AG-UI events.
+A KIND with no AG-UI counterpart (:retry, :compacted, :wrap-up, :permission,
+:subagent, :waiting, :inbox, :undelivered, or one the core adds later) encodes
+to nothing: the encoder is a run's :on-event, and an error there would break
+the run. Returns ENCODER."
+  (case kind
     (:started
      (%push encoder (ag-ui-protocol:make-run-started-event
                      :thread-id (encoder-thread-id encoder)
@@ -271,7 +275,8 @@
     (:finished
      (%encode-finished encoder payload))
     (:error
-     (%encode-error encoder payload)))
+     (%encode-error encoder payload))
+    (otherwise nil))
   encoder)
 
 (defun %input-ids (input)
