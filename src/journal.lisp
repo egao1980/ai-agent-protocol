@@ -151,8 +151,7 @@ the status a continue gave it."
   (let ((tool (agent-invocation-source inv))
         (text (getf plist :result)))
     (when (and (subagent-tool-p tool) (stringp text) (not (getf plist :error-p)))
-      (let ((args (handler-case (%subagent-arguments (agent-invocation-arguments inv))
-                    (tool-failure () nil))))
+      (let ((args (%arguments-or-nil (agent-invocation-arguments inv))))
         (when args
           (let ((id (%arg args "id")))
             (if id

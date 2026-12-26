@@ -249,6 +249,7 @@ classifying, approval): the permission context, with :RUN (#42)."
 
 (defun %append-invocation-turn (run inv)
   (unless (agent-invocation-recorded-p inv)
+    (%guard-tool-output run inv)
     (let ((turn (tool-turn (agent-invocation-id inv)
                            (or (agent-invocation-result inv) "")
                            :name (agent-invocation-name inv)
@@ -374,6 +375,7 @@ ask the model again."
 
 (defun %classify (run call routes)
   (let* ((name (llm-tool-call-part-name call))
+         (refusal (%guard-tool-arguments run call))
          (args (or (llm-tool-call-part-arguments call) "{}"))
          (route (%route run name routes))
          (source (getf route :source))
@@ -405,6 +407,7 @@ ask the model again."
            (setf (agent-invocation-status inv) :error
                  (agent-invocation-error-p inv) t
                  (agent-invocation-result inv) (getf route :unknown-text)))))
+      (refusal (%refuse-invocation run inv refusal))
       ((%permission-denied-p run inv source :initial))
       ((not (getf route :executable-p))
        (setf (agent-invocation-status inv) :deferred))
@@ -849,9 +852,11 @@ then recover or fail the run."
   "Call PRODUCE on a worker for this step's response and go on with it on the
 loop, while the run waits (%PARK-GENERATE-WAIT). PRODUCE gets a function to pass
 each streamed part to. The worker also finds the sources of the tools the
-response calls. The response is journaled under KEY unless JOURNALED."
+response calls. The response is journaled under KEY unless JOURNALED. With
+guardrails its parts are only shown once the whole response is checked."
   (multiple-value-bind (eb el) (%event-context)
     (let* ((live (%park-generate-wait run callback eb el))
+           (guarded (%extra run :guardrails))
            (part-arrived (%on-run run
                                   (lambda (part)
                                     ;; Parts of a canceled step are dropped.
@@ -863,10 +868,11 @@ response calls. The response is journaled under KEY unless JOURNALED."
          (let ((response (funcall produce
                                   (lambda (part)
                                     ;; Capture EB/EL — worker has no *event-loop* binding.
-                                    (event:wake-call
-                                     eb el
-                                     (%in-context
-                                      (lambda () (funcall part-arrived part))))))))
+                                    (unless guarded
+                                      (event:wake-call
+                                       eb el
+                                       (%in-context
+                                        (lambda () (funcall part-arrived part)))))))))
            (cons response (%response-routes run response))))
        (%on-run run
                 (lambda (result)
@@ -876,7 +882,11 @@ response calls. The response is journaled under KEY unless JOURNALED."
                       (unless journaled
                         (%durable-record-step run "generate" (%response-plist response)
                                               :idempotency-key key))
-                      (%on-generate run response routes callback error-callback)))))
+                      (let ((response (%guard-response run response)))
+                        (when (and guarded (not journaled))
+                          (dolist (part (llm-response-parts response))
+                            (%emit run :part part)))
+                        (%on-generate run response routes callback error-callback))))))
        (%on-run run
                 (lambda (c)
                   (when (and (funcall live t)
@@ -1111,6 +1121,7 @@ turns it off), then finish :max-steps."
         ;; Wrap-up first: drain and injection journal under the wrap-up key.
         (setf (agent-run-wrap-up-p run) t)
         (%drain-inbox run)
+        (%guard-input run)
         (unless (%inject-instructions-or-fail run error-callback)
           (return-from %wrap-up-or-finish))
         (setf (agent-run-turns run)
@@ -1147,6 +1158,7 @@ turns it off), then finish :max-steps."
     (incf (agent-run-step run))
     (%emit run :step (agent-run-step run))
     (%drain-inbox run)
+    (%guard-input run)
     (%maybe-compact run
                     (lambda (did)
                       (declare (ignore did))

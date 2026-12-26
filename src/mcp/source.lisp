@@ -89,7 +89,7 @@
 
 (defparameter +tool-error-behaviors+ '(:retry :failed :error))
 
-(defclass mcp-tool-source ()
+(defclass mcp-tool-source (sync-tool-source)
   ((peer :initarg :peer :accessor mcp-tool-source-peer)
    (cache-tools :initarg :cache-tools :reader mcp-tool-source-cache-tools :initform t)
    (tool-error-behavior :initarg :tool-error-behavior
@@ -263,23 +263,6 @@ STRUCTURED)."
 
 ;;; A call
 
-(defun %mcp-arguments (arguments)
-  "→ ARGUMENTS as a JSON object (hash table): \"\" / NIL → {}. Anything that
-is not a JSON object signals AGENT-ERROR."
-  (cond
-    ((hash-table-p arguments) arguments)
-    ((or (null arguments)
-         (and (stringp arguments)
-              (zerop (length (string-trim '(#\Space #\Tab #\Return #\Newline) arguments)))))
-     (mcp-protocol:json-object))
-    ((stringp arguments)
-     (%ensure-json-backend)
-     (let ((parsed (try-parse-json-output arguments)))
-       (unless (hash-table-p parsed)
-         (error 'agent-error :message "arguments must be a JSON object"))
-       parsed))
-    (t (error 'agent-error :message "arguments must be a JSON object"))))
-
 (defun %is-error (source name result text)
   "Signal the condition TOOL-ERROR-BEHAVIOR gives an isError RESULT."
   (let ((behavior (mcp-tool-source-tool-error-behavior source)))
@@ -290,11 +273,10 @@ is not a JSON object signals AGENT-ERROR."
       (:error
        (error 'mcp-tool-run-error :name name :result result :message text)))))
 
-(defun %mcp-call (source name arguments context)
-  "Off the loop: decode, call (through PROCESS-TOOL-CALL), map → the CALLBACK
-value. Failures are signalled; transport conditions are not caught."
-  (let* ((args (%mcp-arguments arguments))
-         (peer (mcp-tool-source-peer source))
+(defun %mcp-call (source name args context)
+  "Call NAME with the table ARGS (through PROCESS-TOOL-CALL) → the tool output.
+Failures are signalled; transport conditions are not caught."
+  (let* ((peer (mcp-tool-source-peer source))
          (call-fn (lambda (n a) (%peer-call peer n a source)))
          (hook (mcp-tool-source-process-tool-call source))
          (result (if hook
@@ -307,23 +289,9 @@ value. Failures are signalled; transport conditions are not caught."
         out
         (agent-tool-output-text out))))
 
-(defmethod invoke-tool-async ((source mcp-tool-source) name arguments
-                              &key context callback error-callback)
-  (let ((ok (or callback (lambda (v) (declare (ignore v)))))
-        (err (or error-callback #'error)))
-    (ai-agent-protocol::%off-loop
-     (lambda ()
-       ;; The list read may make a request (no cache), so it is off the loop
-       ;; too; its failures reach ERR as themselves. AGENT-UNKNOWN-TOOL is not
-       ;; an ERROR, so an app-only or unknown NAME comes back as the condition
-       ;; object and is reported on the loop below.
-       (if (%model-tool source name)
-           (%mcp-call source name arguments context)
-           (make-condition 'agent-unknown-tool-error
-                           :name name
-                           :message (format nil "unknown MCP tool ~s" name))))
-     (lambda (value)
-       (if (typep value 'agent-unknown-tool-error)
-           (funcall err value)
-           (funcall ok value)))
-     err)))
+(defmethod call-tool ((source mcp-tool-source) name arguments &key context)
+  ;; The list read may make a request (no cache); this runs off the loop.
+  (unless (%model-tool source name)
+    (error 'agent-unknown-tool-error
+           :name name :message (format nil "unknown MCP tool ~s" name)))
+  (%mcp-call source name (decode-tool-arguments arguments) context))

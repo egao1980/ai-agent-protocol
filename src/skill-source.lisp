@@ -3,7 +3,7 @@
 ;;; Thin adapter: a steer-protocol skill as a tool source (list-agent-tools /
 ;;; invoke-tool-async). Mirrors make-mcp-tool-source. No extra agent core.
 
-(defclass skill-tool-source ()
+(defclass skill-tool-source (sync-tool-source)
   ((skill :initarg :skill :accessor skill-tool-source-skill)))
 
 (defun make-skill-tool-source (skill)
@@ -18,23 +18,10 @@
   (declare (ignore context))
   (and (steer:skill-tool-fn (skill-tool-source-skill source) name) t))
 
-(defmethod invoke-tool-async ((source skill-tool-source) name arguments
-                              &key context callback error-callback)
+(defmethod call-tool ((source skill-tool-source) name arguments &key context)
   (declare (ignore context))
-  (let ((ok (or callback (lambda (v) (declare (ignore v)))))
-        (err (or error-callback #'error))
-        (fn (steer:skill-tool-fn (skill-tool-source-skill source) name)))
-    (cond
-      ((null fn)
-       (%call-on-loop
-        (lambda ()
-          (funcall err (make-condition 'agent-unknown-tool :name name
-                                       :message (format nil "no skill tool ~s"
-                                                        name)))))
-       nil)
-      (t
-       (%off-loop
-        (lambda ()
-          (let ((out (funcall fn arguments)))
-            (if (stringp out) out (princ-to-string out))))
-        ok err)))))
+  (let ((fn (steer:skill-tool-fn (skill-tool-source-skill source) name)))
+    (unless fn
+      (error 'agent-unknown-tool-error :name name
+                                       :message (format nil "no skill tool ~s" name)))
+    (funcall fn arguments)))

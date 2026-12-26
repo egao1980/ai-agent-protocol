@@ -680,6 +680,21 @@ RUN's open span. Skipped when there is none."
 (%define-run-observer :permission-decision (state run payload)
                       (%handle-permission-decision state payload))
 
+(%define-run-observer :guardrail (state run payload)
+  (%record-run-event
+   state "guardrail"
+   (list "ai_agent.guardrail.point" (%keyword-string (getf payload :point))
+         "ai_agent.guardrail.resource" (getf payload :resource)
+         "ai_agent.guardrail.effect"
+         (%permission-effect-string (getf payload :effect))
+         "ai_agent.guardrail.outcome" (%keyword-string (getf payload :outcome))
+         "ai_agent.guardrail.rule" (getf payload :rule)
+         "ai_agent.guardrail.findings"
+         (format nil "~{~a~^, ~}"
+                 (remove-duplicates
+                  (mapcar #'content-finding-kind (getf payload :findings))
+                  :test #'equal)))))
+
 (%define-run-observer :retry (state run payload)
                       (%record-run-event
                        state "retry"

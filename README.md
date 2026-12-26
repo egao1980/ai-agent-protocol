@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.27.0**.
+Version **0.28.0**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -16,13 +16,13 @@ MCP    ── call  ───┘
 
 **Core has zero MCP/A2A/AG-UI/task-protocol/telemetry-protocol deps.** Optional systems: `ai-agent-protocol/mcp`, `/ag-ui`, `/a2a`, `/durability`, `/telemetry`.
 
-`on-event` kinds (keywords + llm/agent objects): `:started` `:step` `:part` `:response` `:invocation` `:handoff` `:finished`, plus `:retry` `:compacted` `:wrap-up` `:continuation` `:truncated` `:instructions` `:permission` `:subagent` `:waiting` `:inbox` `:undelivered`. `observe-agent-run` also gets `:permission-decision`. `(agent-event-kinds)` lists them; `agent-event-kind-payload` and `agent-event-kind-documentation` describe one (0.27.0, #92). `%do-generate` uses `stream-generate` (`:on-part` hops onto the event loop). `run-ai-agent-async` also takes `:on-part`. `ai-agent-protocol/ag-ui` is the streaming encoder to AG-UI events (`*ag-ui-emit*`).
+`on-event` kinds (keywords + llm/agent objects): `:started` `:step` `:part` `:response` `:invocation` `:handoff` `:finished`, plus `:retry` `:compacted` `:wrap-up` `:continuation` `:truncated` `:instructions` `:permission` `:guardrail` `:subagent` `:waiting` `:inbox` `:undelivered`. `observe-agent-run` also gets `:permission-decision`. `(agent-event-kinds)` lists them; `agent-event-kind-payload` and `agent-event-kind-documentation` describe one (0.27.0, #92). `%do-generate` uses `stream-generate` (`:on-part` hops onto the event loop). `run-ai-agent-async` also takes `:on-part`. `ai-agent-protocol/ag-ui` is the streaming encoder to AG-UI events (`*ag-ui-emit*`).
 
 Primitive = callback + cancel token (http `send-async` shape). No Blackbird in the protocol. Sync `run-ai-agent` awaits on the bound `event-protocol` loop. Sync `generate` / tool handlers run **off-loop** so they must not nest `event:run`.
 
 Context across hops (0.20.0): symbols in `*propagated-specials*` are captured where work is scheduled (onto the loop, a worker, a timer or waiter) and rebound where it runs. `*off-loop-specials*` still applies to worker thunks only.
 
-`ai-agent-protocol/telemetry` (0.3.3) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
+`ai-agent-protocol/telemetry` (0.3.4) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
 
 Each run creates one `invoke_agent` span. Model calls and tools appear as child spans in the same trace. Subagent and agent-as-tool runs start under `execute_tool`.
 
@@ -55,7 +55,7 @@ The run's events are recorded on its `invoke_agent` span, and permission decisio
 ;; ⇒ "echo: hi"
 ```
 
-CL tools: `function-tool` / `define-agent-tool`. Nested agent in `:tools` = one peer tool. `:handoffs` = specialist replaces `agent-run-agent` and continues the same turns. Other calls of the handoff's step are not run: each gets an error result saying the handoff took over (0.23.3, #71). `defagent` → `defclass` + `:default-initargs`.
+CL tools: `define-tool` (typed parameters, below), or `function-tool` / `define-agent-tool` with a schema and argument reading of your own. Nested agent in `:tools` = one peer tool. `:handoffs` = specialist replaces `agent-run-agent` and continues the same turns. Other calls of the handoff's step are not run: each gets an error result saying the handoff took over (0.23.3, #71). `defagent` → `defclass` + `:default-initargs`.
 
 Optional [`conversation-protocol`](https://github.com/egao1980/conversation-protocol) `:memory` — `prepare-agent-turns` recalls, terminal finish remembers (`:replace t`). Session is `:session` on the agent or `run-ai-agent`. Approval / deferred pauses do not persist.
 
@@ -117,10 +117,37 @@ Settings `:extra` keys (plist) steer the loop; all are optional.
                                        :retry-policy (stack-llm:make-retry-policy :max-attempts 6))))
 ```
 
+### Tools with typed parameters
+
+`define-tool` (0.28.0, #89) defines a function that returns a tool. The JSON Schema the model sees and the checked variables of the body come from the same parameter list.
+
+```lisp
+(stack-ai-agent:define-tool search-notes (:description "Search the notes.")
+    ((query string :min-length 1 :description "Words to look for.")
+     (max-results integer :minimum 1 :maximum 20 :default 5)
+     (order (member :newest :oldest) :optional t))
+  (find-notes query :limit max-results :order order))
+
+(stack-ai-agent:make-ai-agent :name "notes" :tools (list (search-notes)))
+```
+
+- **Parameters** are [schema-protocol](https://github.com/egao1980/schema-protocol) slot forms `(name type . options)`. The model sees `max_results`. Without `:optional` or `:default` a parameter is required. One that was not given is `NIL`; `null` for one that is not required counts as not given. Members the schema does not name are ignored.
+- **Bounds** go in `:minimum` / `:maximum`: they reach the schema and the check.
+- **Choices known at run time:** `:enum form`, evaluated when the tool is made.
+- **Wrong arguments** signal `tool-input-error`, which the model reads as "fix the arguments". The restart `use-value` takes other arguments, which are checked too.
+- **A tool of a source:** `(define-tool (read-tool root) (:name "read") (…) …)` defines `(read-tool root)`; the body sees `root`.
+- **Options:** `:name`, `:description`, `:context var` (the run context), `:on-loop t` (the body runs on the event loop's thread, so it must not block), `:class` (a subclass of `typed-tool`). Any other option is an initarg of the class: `:approval-required-p`, `:permission-resources`.
+
+`decode-tool-arguments` reads the arguments of a call for tools written without `define-tool`: a hash table as is, `NIL` or blank text as an empty table, the text of a JSON object. Anything else is a `tool-input-error`. The tool search and `/mcp` use it too; they signaled `agent-error` before 0.28.0.
+
+A tool source with synchronous tools inherits `sync-tool-source` and specializes `call-tool (source name arguments &key context)`. It runs on a worker thread. Its value goes back as the result, and an error goes to the error callback.
+
 ### Permissions: rules, last match wins
 
 Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A `permission-rule` is `{action, resource, effect}`: `action` globs the tool name, `resource` globs one string the call touches, `effect` is `:allow`, `:deny` or `:ask`. Globs are whole-value: `*` is any run (including `/`), `?` one character, backslashes count as slashes, and a pattern ending in ` *` also matches the bare command (`"git status *"` matches `git status`).
 
+- **Policies behind it** (0.28.0, #88). A rule list is one [policy-protocol](https://github.com/egao1980/policy-protocol) policy with `:last-match` combining: `(permission-rules-policy rules)`. `permission-rules-effect` returns the policy decision as its third value, `agent-permission` as its fourth, and `:permission-decision` observers get it as `:decision`. `(policy-protocol:policy-explain decision)` names the rule and the resource.
+- `:permission-policy` and `*permission-policy*` also take a policy-protocol policy or layered policy. It sees the effect so far as the context fact `(effect allow)`, `(effect ask)` or `(effect deny)`, and can only tighten it.
 - **Resources.** `tool-permission-resources (source name arguments &key context)` lists the strings a call touches (paths, commands). Default `("*")`. Specialize it for a source, or give `make-function-tool` `:permission-resources (lambda (arguments) …)`. `subagent-tool` reports the agent name. The tool-source combinators answer `tool-permission-resources`, `tool-permission-always-resources` and `tool-instruction-paths` as they answer the other tool-source generics (0.18.0, #49). A wrapper delegates to its inner source, a prefixed or renamed one asks for the inner name, and a combined one asks the source that owns the name. So a wrapper that only changes results keeps a `skill(NAME)` deny rule matching.
 - **Checked resources** (0.24.0, #80). `agent-invocation-permission-resources` (read-only) is the resource list of the last permission decision the run took for an invocation: the first check, or the re-check on an approval reply. It is set before `invoke-tool-async`, so a tool reads it from `(getf context :invocation)` and acts on exactly what was approved; a denied call keeps its denial's list; NIL when no check ran (treat as unverified).
 - **Run context for tool sources.** The loop passes one context to every tool-source call of a run: listing the tools for the model, finding the source for a call, `tool-executable-p` and approval. It is the permission plist with `:run` (0.23.1, #42). So a `filtered-tool-source` or `prepared-tool-source` whose predicate reads the context lists and routes the same way the model saw it.
@@ -180,6 +207,39 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
 (approve-invocation run inv :always t)   ; ("edit" "src/a.lisp" :allow) saved
 (list-permission-rules store)            ; → (#<PERMISSION-RULE "edit" "src/a.lisp" :ALLOW>)
 ```
+
+### Guardrails: checks on what goes in and out
+
+Settings `:extra :guardrails (make-guardrails)` checks the text of a run at four points (0.28.0, #61). Detectors say what a text holds, a [policy-protocol](https://github.com/egao1980/policy-protocol) policy says what to do about it.
+
+```lisp
+(make-ai-agent :name "helper" :backend backend
+               :settings (make-agent-settings :extra (list :guardrails (make-guardrails))))
+```
+
+| Point | Text | Refused |
+|-------|------|---------|
+| `:input` | a user turn, a posted turn, a subagent's report | the run fails with `agent-content-refused` |
+| `:output` | the model's reply | the run fails with `agent-content-refused` |
+| `:tool-arguments` | the arguments of a call | the call is denied, the model reads why |
+| `:tool-output` | a tool's result or error text | the model reads that it was withheld |
+
+- **Default policy** (`*guardrail-policy*`): secrets are redacted in input and tool output, and refused in replies and tool arguments. E-mail addresses and card numbers are only reported.
+- **Your policy:** the action is the point (`"tool-output"`), the resource is the tool's name, and the context has `(flag secret)` and `(flag secret aws-key)` for each finding. `permit` accepts, `permit` with `:obligation (redact)` or `(redact pii)` redacts, `forbid` refuses, `ask` asks. In a `make-layered-policy`, a layer can only make the others stricter.
+
+```lisp
+(make-guardrails
+ :policy (policy-protocol:make-policy
+          :name "strict"
+          :rules '((forbid :action "tool-arguments" :when (flag pii card-number))
+                   (permit :action "*" :obligation (redact)))))
+```
+
+- **Ask and refuse** signal `agent-content-flagged` with the restarts `redact`, `continue-anyway` and `abort`. With no handler the text is refused. The condition says what was found and where, never the text.
+- **Detectors:** `make-regex-detector` (`*content-patterns*`: private keys, AWS, `sk-…`, GitHub and Slack keys, e-mail addresses, card numbers with a valid check digit). A function `(lambda (point text))` or a `detect-content` method returns `(make-content-finding category kind start end)`s.
+- **Events:** `:guardrail` for each text with a finding, and a `guardrail` span event in `/telemetry`.
+- **Streaming:** `:part` events come after the reply is checked, so nothing is shown before.
+- **Not checked:** the model's thinking, structured tool output, images. A durable journal keeps the text as it was, and a replay checks it again.
 
 ### Path-scoped instructions, found as the agent reaches them
 

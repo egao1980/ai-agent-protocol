@@ -28,8 +28,10 @@
      "Instruction files for paths the run touched were added to the history.")
     (:permission "(:invocation, then :rules, or :condition :decision :by)"
      "An approval saved rules, or a call was denied.")
-    (:permission-decision "(:invocation :effect :rule :resources :phase)"
+    (:permission-decision "(:invocation :effect :rule :resources :phase :decision)"
      "The rules were asked about a call. OBSERVE-AGENT-RUN only, not :ON-EVENT.")
+    (:guardrail "(:point :resource :findings :effect :outcome :rule :decision)"
+                "A content check found something; :OUTCOME is :ACCEPTED, :REDACTED or :REFUSED.")
     (:subagent "(:event :task, and :condition when it failed)"
      "A background subagent started, reported, failed, was lost or restored.")
     (:waiting "the live SUBAGENT-TASKs" "The run waits for its background subagents.")
