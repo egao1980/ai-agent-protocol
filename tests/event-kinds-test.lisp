@@ -29,7 +29,7 @@
   (ok (%same-kinds-p (set-difference (agent-event-kinds)
                                      ;; no AG-UI event says this
                                      '(:retry :compacted :wrap-up :continuation :truncated
-                                       :instructions :permission :permission-decision
+                                       :instructions :permission :permission-decision :guardrail
                                        :subagent :waiting :inbox :undelivered))
                      (%kinds-handled #'ai-agent-protocol/ag-ui:encode-agent-event t))))
 

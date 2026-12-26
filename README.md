@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.27.0**.
+Version **0.28.0**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -16,13 +16,13 @@ MCP    ── call  ───┘
 
 **Core has zero MCP/A2A/AG-UI/task-protocol/telemetry-protocol deps.** Optional systems: `ai-agent-protocol/mcp`, `/ag-ui`, `/a2a`, `/durability`, `/telemetry`.
 
-`on-event` kinds (keywords + llm/agent objects): `:started` `:step` `:part` `:response` `:invocation` `:handoff` `:finished`, plus `:retry` `:compacted` `:wrap-up` `:continuation` `:truncated` `:instructions` `:permission` `:subagent` `:waiting` `:inbox` `:undelivered`. `observe-agent-run` also gets `:permission-decision`. `(agent-event-kinds)` lists them; `agent-event-kind-payload` and `agent-event-kind-documentation` describe one (0.27.0, #92). `%do-generate` uses `stream-generate` (`:on-part` hops onto the event loop). `run-ai-agent-async` also takes `:on-part`. `ai-agent-protocol/ag-ui` is the streaming encoder to AG-UI events (`*ag-ui-emit*`).
+`on-event` kinds (keywords + llm/agent objects): `:started` `:step` `:part` `:response` `:invocation` `:handoff` `:finished`, plus `:retry` `:compacted` `:wrap-up` `:continuation` `:truncated` `:instructions` `:permission` `:guardrail` `:subagent` `:waiting` `:inbox` `:undelivered`. `observe-agent-run` also gets `:permission-decision`. `(agent-event-kinds)` lists them; `agent-event-kind-payload` and `agent-event-kind-documentation` describe one (0.27.0, #92). `%do-generate` uses `stream-generate` (`:on-part` hops onto the event loop). `run-ai-agent-async` also takes `:on-part`. `ai-agent-protocol/ag-ui` is the streaming encoder to AG-UI events (`*ag-ui-emit*`).
 
 Primitive = callback + cancel token (http `send-async` shape). No Blackbird in the protocol. Sync `run-ai-agent` awaits on the bound `event-protocol` loop. Sync `generate` / tool handlers run **off-loop** so they must not nest `event:run`.
 
 Context across hops (0.20.0): symbols in `*propagated-specials*` are captured where work is scheduled (onto the loop, a worker, a timer or waiter) and rebound where it runs. `*off-loop-specials*` still applies to worker thunks only.
 
-`ai-agent-protocol/telemetry` (0.3.3) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
+`ai-agent-protocol/telemetry` (0.3.4) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
 
 Each run creates one `invoke_agent` span. Model calls and tools appear as child spans in the same trace. Subagent and agent-as-tool runs start under `execute_tool`.
 
@@ -207,6 +207,39 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
 (approve-invocation run inv :always t)   ; ("edit" "src/a.lisp" :allow) saved
 (list-permission-rules store)            ; → (#<PERMISSION-RULE "edit" "src/a.lisp" :ALLOW>)
 ```
+
+### Guardrails: checks on what goes in and out
+
+Settings `:extra :guardrails (make-guardrails)` checks the text of a run at four points (0.28.0, #61). Detectors say what a text holds, a [policy-protocol](https://github.com/egao1980/policy-protocol) policy says what to do about it.
+
+```lisp
+(make-ai-agent :name "helper" :backend backend
+               :settings (make-agent-settings :extra (list :guardrails (make-guardrails))))
+```
+
+| Point | Text | Refused |
+|-------|------|---------|
+| `:input` | a user turn, a posted turn, a subagent's report | the run fails with `agent-content-refused` |
+| `:output` | the model's reply | the run fails with `agent-content-refused` |
+| `:tool-arguments` | the arguments of a call | the call is denied, the model reads why |
+| `:tool-output` | a tool's result or error text | the model reads that it was withheld |
+
+- **Default policy** (`*guardrail-policy*`): secrets are redacted in input and tool output, and refused in replies and tool arguments. E-mail addresses and card numbers are only reported.
+- **Your policy:** the action is the point (`"tool-output"`), the resource is the tool's name, and the context has `(flag secret)` and `(flag secret aws-key)` for each finding. `permit` accepts, `permit` with `:obligation (redact)` or `(redact pii)` redacts, `forbid` refuses, `ask` asks. In a `make-layered-policy`, a layer can only make the others stricter.
+
+```lisp
+(make-guardrails
+ :policy (policy-protocol:make-policy
+          :name "strict"
+          :rules '((forbid :action "tool-arguments" :when (flag pii card-number))
+                   (permit :action "*" :obligation (redact)))))
+```
+
+- **Ask and refuse** signal `agent-content-flagged` with the restarts `redact`, `continue-anyway` and `abort`. With no handler the text is refused. The condition says what was found and where, never the text.
+- **Detectors:** `make-regex-detector` (`*content-patterns*`: private keys, AWS, `sk-…`, GitHub and Slack keys, e-mail addresses, card numbers with a valid check digit). A function `(lambda (point text))` or a `detect-content` method returns `(make-content-finding category kind start end)`s.
+- **Events:** `:guardrail` for each text with a finding, and a `guardrail` span event in `/telemetry`.
+- **Streaming:** `:part` events come after the reply is checked, so nothing is shown before.
+- **Not checked:** the model's thinking, structured tool output, images. A durable journal keeps the text as it was, and a replay checks it again.
 
 ### Path-scoped instructions, found as the agent reaches them
 

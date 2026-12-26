@@ -285,6 +285,30 @@
    #:decode-tool-arguments
    #:sync-tool-source
    #:call-tool
-   #:permission-rules-policy))
+   #:permission-rules-policy
+   #:guardrails
+   #:make-guardrails
+   #:guardrails-detectors
+   #:guardrails-policy
+   #:*guardrail-policy*
+   #:detect-content
+   #:content-finding
+   #:make-content-finding
+   #:content-finding-category
+   #:content-finding-kind
+   #:content-finding-start
+   #:content-finding-end
+   #:redact-content
+   #:regex-detector
+   #:make-regex-detector
+   #:*content-patterns*
+   #:agent-content-flagged
+   #:agent-content-refused
+   #:agent-content-flagged-point
+   #:agent-content-flagged-resource
+   #:agent-content-flagged-findings
+   #:agent-content-flagged-decision
+   #:redact
+   #:continue-anyway))
 
 (in-package #:ai-agent-protocol)
