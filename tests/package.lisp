@@ -1,5 +1,6 @@
 (defpackage #:ai-agent-protocol/tests
-  (:use #:cl #:rove #:ai-agent-protocol #:llm-protocol))
+  (:use #:cl #:rove #:ai-agent-protocol #:llm-protocol)
+  (:import-from #:rove-fixtures #:deffixture #:yield #:with-fixture #:with-fixtures))
 
 (in-package #:ai-agent-protocol/tests)
 
