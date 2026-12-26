@@ -149,9 +149,31 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
 - **Policies behind it** (0.28.0, #88). A rule list is one [policy-protocol](https://github.com/egao1980/policy-protocol) policy with `:last-match` combining: `(permission-rules-policy rules)`. `permission-rules-effect` returns the policy decision as its third value, `agent-permission` as its fourth, and `:permission-decision` observers get it as `:decision`. `(policy-protocol:policy-explain decision)` names the rule and the resource.
 - `:permission-policy` and `*permission-policy*` also take a policy-protocol policy or layered policy. It sees the effect so far as the context fact `(effect allow)`, `(effect ask)` or `(effect deny)`, and can only tighten it.
 - **Resources.** `tool-permission-resources (source name arguments &key context)` lists the strings a call touches (paths, commands). Default `("*")`: the call may touch anything (next point). Specialize it for a source, or give `make-function-tool` `:permission-resources (lambda (arguments) …)`. `subagent-tool` reports the agent name. The tool-source combinators answer `tool-permission-resources`, `tool-permission-always-resources` and `tool-instruction-paths` as they answer the other tool-source generics (0.18.0, #49). A wrapper delegates to its inner source, a prefixed or renamed one asks for the inner name, and a combined one asks the source that owns the name. So a wrapper that only changes results keeps a `skill(NAME)` deny rule matching.
-- **A tool that reports no resources** (0.29.0, #118). `"*"` as a reported resource means any resource. An ask or deny rule for the tool then applies whatever its resource pattern: `("read" "secret/*" :deny)` refuses every call of a `read` that reports nothing. Before, it had no effect on such a tool. A later rule on resource `"*"` decides as always, so `("read" "*" :allow)` after it allows the calls. Several narrow rules: the strictest wins. Allow rules match as before. The denial text says that `:permission-resources` is missing.
+- **A tool that reports no resources** (0.29.0, #118). A resource list of exactly `("*")` means any resource. An ask or deny rule for the tool then applies whatever its resource pattern: `("read" "secret/*" :deny)` refuses every call of a `read` that reports nothing. Before, it had no effect on such a tool. A later rule on resource `"*"` decides as always, so `("read" "*" :allow)` after it allows the calls. Several narrow rules: the strictest wins. Allow rules match as before. The denial text says that `:permission-resources` is missing.
   - Give each tool that touches files, commands, hosts or URLs a reporter: `:permission-resources` of `make-function-tool`, `define-tool` or `define-agent-tool`; `:permission-resources (lambda (name arguments) …)` of `make-mcp-tool-source` (0.5.0; server tool name, decoded arguments). A tool that touches nothing reports its own name.
   - Making an agent, or registering a tool, warns with `permission-resources-missing` (tool, rule) when a rule on specific resources applies to a function tool without a reporter. `muffle-warning` when that is what you want.
+  - **A tool that knows only part of it** reports what it knows and `"*"`: a shell gives `("bash:sh -c 'rm x'" "program:sh" "*")`. A known resource that a deny rule matches is still denied. A deny rule that may concern the unknown part asks, and that ask wins over an allow, `("bash" "*" :allow)` included.
+  - Rule order, for a tool `bash` (`rm` is not in the list, `sh` is):
+
+    | Rules, in order | `("bash:…" "program:sh" "*")` | `("*")` |
+    |---|---|---|
+    | deny `program:rm` | ask | deny |
+    | allow `*`, deny `program:rm` | ask | deny |
+    | deny `program:rm`, allow `*` | **ask** | allow |
+    | ask `*`, deny `program:rm` | ask | deny |
+    | deny `program:rm`, ask `*` | ask | ask |
+    | deny `*`, deny `program:rm` (both orders) | deny | deny |
+    | allow `*`, ask `program:rm` | ask | ask |
+    | ask `program:rm`, allow `*` | allow | allow |
+    | allow `*`, deny `program:sh` | deny | deny |
+    | deny `program:sh`, allow `*` | allow | allow |
+    | deny `program:*`, allow `*` | **ask** | allow |
+    | allow `program:sh` | the tool's default | the tool's default |
+    | deny `program:rm`, allow `bash:sh *` | ask | deny |
+
+    The bold rows are where "a later rule on `*` decides" gives way: a deny that may concern the unknown part asks wherever it stands. To lift such a ban, remove the rule. A deny on exactly a known resource is not in doubt, so the order decides it.
+  - The ask says why: `agent-invocation-ask-reason` ("The rule that denies "program:rm" may apply: the tool cannot tell everything this call touches"), also in the `agent-approval-required` report, the AG-UI interrupt message and the A2A waiting message. `agent-invocation-possible-deny` is the rule. An "always" reply does not cover it: the next such call asks again.
+  - Nobody to answer: the call does not run. The run pauses; a nested agent gives its parent a tool error, a background subagent ends `:paused`. A handler that approves every `agent-approval-required` approves these too; check `agent-invocation-possible-deny` there.
   - Still text matching: a policy-protocol policy given as `:permission-policy` sees the resource `"*"` as it is.
 - **Checked resources** (0.24.0, #80). `agent-invocation-permission-resources` (read-only) is the resource list of the last permission decision the run took for an invocation: the first check, or the re-check on an approval reply. It is set before `invoke-tool-async`, so a tool reads it from `(getf context :invocation)` and acts on exactly what was approved; a denied call keeps its denial's list; NIL when no check ran (treat as unverified).
 - **Run context for tool sources.** The loop passes one context to every tool-source call of a run: listing the tools for the model, finding the source for a call, `tool-executable-p` and approval. It is the permission plist with `:run` (0.23.1, #42). So a `filtered-tool-source` or `prepared-tool-source` whose predicate reads the context lists and routes the same way the model saw it.

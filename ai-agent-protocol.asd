@@ -68,11 +68,11 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/ag-ui"
-  :version "0.3.4"
+  :version "0.3.5"
   :description "Streaming encoder from ai-agent on-event to AG-UI events"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "ai-agent-protocol" "0.23.3")
+  :depends-on ((:version "ai-agent-protocol" "0.29.0")
                ;; resume-payload / run-agent-input-resume exports (#74)
                (:version "ag-ui-protocol" "0.4.3"))
   :serial t
@@ -82,11 +82,11 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/a2a"
-  :version "0.1.1"
+  :version "0.1.2"
   :description "Expose an ai-agent via a2a-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("ai-agent-protocol" (:version "a2a-protocol" "0.8.2"))
+  :depends-on ((:version "ai-agent-protocol" "0.29.0") (:version "a2a-protocol" "0.8.2"))
   :serial t
   :pathname "src/a2a"
   :components ((:file "package")
@@ -182,6 +182,7 @@
                (:file "telemetry-audit-test")
                ;; 2026-12-25 review (#91, #97-#106)
                (:file "run-failure-test")
+               (:file "partial-resources-test")
                (:file "logging-test")
                (:file "event-kinds-test")
                (:file "tools-test")

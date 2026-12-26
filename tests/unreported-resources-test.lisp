@@ -28,11 +28,6 @@
         (ok (eq want effect))
         (ok (eq (and index (nth index rules)) rule))))))
 
-(deftest unreported-resources-among-reported-ones
-  (let ((rules (%rules '("read" "*" :allow) '("read" "secret/*" :deny))))
-    (ok (eq :allow (permission-rules-effect rules "read" '("src/a"))))
-    (ok (eq :deny (permission-rules-effect rules "read" '("src/a" "*"))))))
-
 (defun %read-agent (ran permissions &rest tool-options)
   "Agent whose model reads secret/key once with a tool made with TOOL-OPTIONS."
   (make-ai-agent

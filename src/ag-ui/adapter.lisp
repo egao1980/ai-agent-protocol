@@ -204,7 +204,8 @@
      :id (format nil "int-~a" id)
      :reason "tool_call"
      :tool-call-id id
-     :message (format nil "Approve ~a?" (agent-invocation-name inv))
+     :message (format nil "Approve ~a?~@[ ~a.~]" (agent-invocation-name inv)
+                      (agent-invocation-ask-reason inv))
      :response-schema (%approval-response-schema)
      :metadata (ag-ui-protocol:json-object
                 "replies" (coerce +approval-replies+ 'vector)))))

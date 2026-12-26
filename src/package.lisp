@@ -312,6 +312,8 @@
    #:continue-anyway
    #:permission-resources-missing
    #:permission-resources-missing-tool
-   #:permission-resources-missing-rule))
+   #:permission-resources-missing-rule
+   #:agent-invocation-possible-deny
+   #:agent-invocation-ask-reason))
 
 (in-package #:ai-agent-protocol)

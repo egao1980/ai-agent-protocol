@@ -195,7 +195,9 @@ NIL as unverified. Read-only: only the run records it (0.24.0, #80)."))
    ;; 0.24.0 (#80): resources of the last permission decision; written only by
    ;; %DECIDE-PERMISSION (no initarg, no public writer)
    (permission-resources :initform nil
-                         :reader agent-invocation-permission-resources)))
+                         :reader agent-invocation-permission-resources)
+   (possible-deny :initform nil :reader agent-invocation-possible-deny
+                  :documentation "The deny rule that may apply to an ask (#118); written with PERMISSION-RESOURCES.")))
 
 (defun %fresh-call-id ()
   "\"call-\" + an RFC 9562 UUIDv7 from the secrets-protocol CSPRNG: call ids
