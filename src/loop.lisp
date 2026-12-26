@@ -449,7 +449,8 @@ approved."
 (defun %offer-approval (run inv)
   (when (eq (agent-invocation-status inv) :proposed)
     (restart-case
-        (signal 'agent-approval-required :run run :invocation inv)
+        (signal 'agent-approval-required :run run :invocation inv
+                                         :message (agent-invocation-ask-reason inv))
       (approve ()
         :report "Approve the tool invocation"
         (%approve-offered run inv))

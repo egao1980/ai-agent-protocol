@@ -6,9 +6,10 @@
   "The status message of a RUN paused for REASON (:APPROVAL or :DEFERRED)."
   (a2a-protocol:make-a2a-message
    :role :agent
-   :text (format nil "Waiting for ~:[the result of~;approval of~] ~{~a~^, ~}."
+   :text (format nil "Waiting for ~:[the result of~;approval of~] ~{~a~^, ~}.~{ ~a.~}"
                  (eq reason :approval)
-                 (mapcar #'agent-invocation-name (agent-run-pending run)))))
+                 (mapcar #'agent-invocation-name (agent-run-pending run))
+                 (remove nil (mapcar #'agent-invocation-ask-reason (agent-run-pending run))))))
 
 (defun a2a-ai-agent-handler (ai-agent &key settings)
   "A2A-AGENT-HANDLER: run AI-AGENT on MESSAGE-TEXT and give the task the state

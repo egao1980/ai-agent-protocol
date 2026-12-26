@@ -116,6 +116,17 @@ advice TOOL-FAILURE-TEXT puts in the tool result.")
 (define-condition tool-timeout (tool-failure) ()
   (:documentation "The tool ran out of time; a smaller request may work."))
 
+(defun %unreported-resources-text (condition)
+  "Why a deny rule on specific resources refused a call that named none (#118),
+or NIL."
+  (let ((rule (tool-permission-denied-rule condition)))
+    (when (and (permission-rule-p rule)
+               (eq :deny (tool-permission-denied-decision condition))
+               (member "*" (tool-permission-denied-resources condition) :test #'equal)
+               (not (permission-glob-match-p (permission-rule-resource rule) "*")))
+      (format nil ": the tool does not report which resources it touches, so the rule on ~s applies to every call (the program can give the tool :permission-resources)"
+              (permission-rule-resource rule)))))
+
 (define-condition tool-permission-denied (tool-failure)
   ((action :initarg :action :reader tool-permission-denied-action :initform nil)
    (resources :initarg :resources :reader tool-permission-denied-resources
@@ -141,14 +152,29 @@ headless run, so the program denied it). See DENIAL-DECISION."))
 it, the user rejected the approval request, or no one could be asked. Becomes
 a tool result, not a run abort.")
   (:report (lambda (c s)
-             (format s "~a~@[ for ~{~a~^, ~}~]~@[~%Feedback: ~a~]"
+             (format s "~a~@[ for ~{~a~^, ~}~]~@[~a~]~@[~%Feedback: ~a~]"
                      (case (tool-permission-denied-decision c)
                        (:rejected "the user rejected the request")
                        (:unattended "approval is not available (no one can be asked)")
                        (t "permission denied"))
                      (remove "*" (tool-permission-denied-resources c)
                              :test #'equal)
+                     (%unreported-resources-text c)
                      (tool-permission-denied-feedback c)))))
+
+(define-condition permission-resources-missing (warning)
+  ((tool :initarg :tool :reader permission-resources-missing-tool
+         :documentation "The tool's name.")
+   (rule :initarg :rule :reader permission-resources-missing-rule
+         :documentation "The first PERMISSION-RULE that applies to every call."))
+  (:documentation "An ask or deny rule names specific resources of a tool that
+reports none, so the rule applies to every call of it. Signalled when an agent is
+made or a tool is registered; MUFFLE-WARNING when that is wanted.")
+  (:report (lambda (c s)
+             (let ((rule (permission-resources-missing-rule c)))
+               (format s "Tool ~a reports no resources, so the ~(~a~) rule on ~s applies to every call of it. Give the tool :permission-resources."
+                       (permission-resources-missing-tool c)
+                       (permission-rule-effect rule) (permission-rule-resource rule))))))
 
 (defgeneric tool-failure-kind (condition)
   (:documentation "→ :INPUT, :UNAVAILABLE, :TIMEOUT, :DENIED, :EXECUTION or :FATAL

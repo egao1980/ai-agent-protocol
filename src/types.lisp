@@ -102,6 +102,7 @@ approvals are saved and read back, or NIL. Run settings extra
 (defmethod initialize-instance :after ((agent ai-agent) &key)
   (setf (ai-agent-permissions agent)
         (coerce-permission-rules (ai-agent-permissions agent)))
+  (%warn-unreported-resources agent (ai-agent-tools agent))
   (when (ai-agent-steering agent)
     (setf (ai-agent-steering agent)
           (steer:coerce-steering (ai-agent-steering agent)))))
@@ -109,6 +110,7 @@ approvals are saved and read back, or NIL. Run settings extra
 (defun register-agent-tool (agent tool)
   "Register TOOL (function-tool, llm-tool, or any list-agent-tools source) on AGENT."
   (check-type agent ai-agent)
+  (%warn-unreported-resources agent (list tool))
   (setf (ai-agent-tools agent) (append (ai-agent-tools agent) (list tool)))
   tool)
 
@@ -144,19 +146,21 @@ approvals are saved and read back, or NIL. Run settings extra
         (remove name (ai-agent-handoffs agent) :test #'equal :key #'ai-agent-name))
   agent)
 
-(defmacro define-agent-tool (agent name (&key description parameters approval async)
+(defmacro define-agent-tool (agent name (&key description parameters approval async
+                                           permission-resources)
                              (args)
                              &body body)
   "Register a CL function tool on AGENT.
    (define-agent-tool agent \"sum\" (:description \"add\") (args) \"3\")"
   `(register-agent-tool ,agent
-     (make-function-tool :name ,name
-                         :description ,description
-                         :parameters ,parameters
-                         :approval-required-p ,approval
-                         :async-p ,async
-                         :handler (lambda (,args)
-                                    ,@body))))
+                        (make-function-tool :name ,name
+                                            :description ,description
+                                            :parameters ,parameters
+                                            :approval-required-p ,approval
+                                            :async-p ,async
+                                            :permission-resources ,permission-resources
+                                            :handler (lambda (,args)
+                                                       ,@body))))
 
 (defgeneric agent-invocation-permission-resources (invocation)
   (:documentation "The resources (what TOOL-PERMISSION-RESOURCES returned) of the last
@@ -191,7 +195,9 @@ NIL as unverified. Read-only: only the run records it (0.24.0, #80)."))
    ;; 0.24.0 (#80): resources of the last permission decision; written only by
    ;; %DECIDE-PERMISSION (no initarg, no public writer)
    (permission-resources :initform nil
-                         :reader agent-invocation-permission-resources)))
+                         :reader agent-invocation-permission-resources)
+   (possible-deny :initform nil :reader agent-invocation-possible-deny
+                  :documentation "The deny rule that may apply to an ask (#118); written with PERMISSION-RESOURCES.")))
 
 (defun %fresh-call-id ()
   "\"call-\" + an RFC 9562 UUIDv7 from the secrets-protocol CSPRNG: call ids
