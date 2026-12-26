@@ -162,6 +162,7 @@ failure takes RUN's background subagents with it."
                      (%cancel-nested-agents run)
                      (%cancel-subagents run)
                      (funcall (or error-callback #'error) condition)))))
+        (%keep-permission-policy run)
         (setf (run-drive-fail drive) err
               (agent-run-waiter run) nil
               (%agent-run-drive run) drive)
