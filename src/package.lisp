@@ -4,7 +4,8 @@
   (:local-nicknames (#:bt #:bordeaux-threads)
                     (#:event #:event-protocol)
                     (#:conversation #:conversation-protocol)
-                    (#:steer #:steer-protocol))
+                    (#:steer #:steer-protocol)
+                    (#:policy #:policy-protocol))
   (:export
    #:agent-condition
    #:agent-error
@@ -283,6 +284,7 @@
    #:typed-tool
    #:decode-tool-arguments
    #:sync-tool-source
-   #:call-tool))
+   #:call-tool
+   #:permission-rules-policy))
 
 (in-package #:ai-agent-protocol)

@@ -6,7 +6,7 @@
   :depends-on ((:version "llm-protocol" "0.11.1") "event-protocol" "bordeaux-threads"
                (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
                ;; 0.21.0: call ids (UUIDv7), escaped prompt-tag attributes
-               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") "json-protocol" (:version "log-protocol" "0.2.0") (:version "schema-protocol" "0.8.0") (:version "schema-protocol-json" "0.7.0"))
+               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") "json-protocol" (:version "log-protocol" "0.2.0") (:version "schema-protocol" "0.8.0") (:version "schema-protocol-json" "0.7.0") (:version "policy-protocol" "0.6.1") (:version "logic-backend-datalog" "0.3.0"))
   :properties (:cl-repo
                (:ci (:with ("ai-agent-protocol/mcp"
                             "ai-agent-protocol/policy"

@@ -111,31 +111,43 @@ matches \"git status\")."
 (defun %effect-rank (effect)
   (ecase effect (:allow 0) (:ask 1) (:deny 2)))
 
-(defun %stricter-effect (a b)
-  "The stricter of effects A and B; NIL counts as no opinion."
-  (cond ((null a) b)
-        ((null b) a)
-        ((>= (%effect-rank a) (%effect-rank b)) a)
-        (t b)))
+(defun permission-rules-policy (rules)
+  "RULES (as COERCE-PERMISSION-RULES reads them) as one policy-protocol policy:
+the last rule that applies to a resource wins; across resources a forbid wins,
+then an ask. A rule's id is its position."
+  (policy:make-policy
+   :name "permissions" :combining :last-match
+   :rules (loop for rule in (coerce-permission-rules rules)
+                for i from 0
+                for effect = (permission-rule-effect rule)
+                collect (list* (ecase effect (:allow 'permit) (:ask 'ask) (:deny 'forbid))
+                               :id (princ-to-string i)
+                               :action (permission-rule-action rule)
+                               :resource (permission-rule-resource rule)
+                               (and (permission-rule-feedback rule)
+                                    (not (eq effect :allow))
+                                    (list :feedback (permission-rule-feedback rule)))))))
+
+(defun %decision-permission-effect (decision)
+  (ecase (policy:decision-effect decision)
+    (:permit :allow) (:ask :ask) (:forbid :deny) (:no-decision nil)))
 
 (defun permission-rules-effect (rules action resources)
-  "→ (values EFFECT RULE). Per resource the last rule in RULES matching ACTION
-and it wins; across RESOURCES a deny wins, then an ask, then allow. EFFECT is
-NIL when no rule decides (some resource matched nothing and none asks or
-denies). RULE is the rule that decided."
-  (let ((worst nil) (worst-rule nil) (undecided nil))
-    (dolist (resource (or resources (list "*")))
-      (let ((rule (find-if (lambda (r) (permission-rule-matches-p r action resource))
-                           rules :from-end t)))
-        (if (null rule)
-            (setf undecided t)
-            (let ((effect (permission-rule-effect rule)))
-              (when (or (null worst)
-                        (> (%effect-rank effect) (%effect-rank worst)))
-                (setf worst effect worst-rule rule))))))
-    (if (and undecided (eq worst :allow))
-        (values nil nil)
-        (values worst worst-rule))))
+  "→ (values EFFECT RULE DECISION). Per resource the last rule in RULES matching
+ACTION and it wins; across RESOURCES a deny wins, then an ask, then allow.
+EFFECT is NIL when no rule decides (some resource matched nothing and none asks
+or denies). RULE is the rule that decided. DECISION is the policy-protocol
+decision: POLICY-EXPLAIN says which rule and resource it was."
+  (when rules
+    (let* ((decision (policy:evaluate-policy
+                      (permission-rules-policy rules)
+                      (list :action action :resources (or resources (list "*")))))
+           (effect (%decision-permission-effect decision)))
+      (values effect
+              (and effect
+                   (nth (parse-integer (policy:policy-rule-id (policy:decision-rule decision)))
+                        rules))
+              decision))))
 
 ;;; --- resources ----------------------------------------------------------------
 
@@ -162,11 +174,29 @@ is (\"*\"). Specialize for a source, or give a FUNCTION-TOOL
   "Global policy layer over every run: rules, a function or NIL. It can only
 tighten the rules' effect (see PERMISSION-POLICY-EFFECT).")
 
+(defun %policy-effect (policy action resources effect)
+  "PERMISSION-POLICY-EFFECT of a policy-protocol POLICY."
+  (let* ((decision (policy:evaluate-policy
+                    policy (list :action action :resources (or resources (list "*"))
+                                 :context (list (list "effect" (string-downcase effect))))))
+         (effect (%decision-permission-effect decision))
+         (rule (policy:decision-rule decision))
+         (resource (and rule (policy:policy-rule-resource rule))))
+    (values effect
+            (and effect rule
+                 (make-permission-rule (policy:policy-rule-action rule)
+                                       (if (stringp resource) resource (princ-to-string resource))
+                                       effect
+                                       :feedback (policy:decision-feedback decision)))
+            decision)))
+
 (defgeneric permission-policy-effect (policy action resources effect)
-  (:documentation "→ (values EFFECT* RULE) the effect POLICY wants for ACTION
-on RESOURCES when the rules decided EFFECT, or NIL for no opinion. The caller
-keeps the stricter of EFFECT and EFFECT*, so a policy never loosens.
-POLICY is NIL, a rule list, or (lambda (action resources effect)).")
+  (:documentation "→ (values EFFECT* RULE DECISION) the effect POLICY wants for
+ACTION on RESOURCES when the rules decided EFFECT, or NIL for no opinion. The
+caller keeps the stricter of EFFECT and EFFECT*, so a policy never loosens.
+POLICY is NIL, a rule list, (lambda (action resources effect)), or a
+policy-protocol policy or layered policy, which sees EFFECT as the context fact
+(effect allow), (effect ask) or (effect deny).")
   (:method ((policy null) action resources effect)
     (declare (ignore action resources effect))
     nil)
@@ -177,7 +207,11 @@ POLICY is NIL, a rule list, or (lambda (action resources effect)).")
     (declare (ignore effect))
     (permission-rules-effect (coerce-permission-rules policy) action resources))
   (:method ((policy function) action resources effect)
-    (funcall policy action resources effect)))
+    (funcall policy action resources effect))
+  (:method ((policy policy:policy) action resources effect)
+    (%policy-effect policy action resources effect))
+  (:method ((policy policy:layered-policy) action resources effect)
+    (%policy-effect policy action resources effect)))
 
 ;;; --- saved rules: the "always" reply -------------------------------------------
 
@@ -254,48 +288,51 @@ exact resources. Specialize to widen, e.g. a shell command to \"git status *\"."
           (%context-get context :approved-permissions)))
 
 (defgeneric agent-permission (agent source name arguments &key context)
-  (:documentation "→ (values EFFECT RULE RESOURCES) for AGENT calling NAME on
-SOURCE. EFFECT is :ALLOW, :ASK or :DENY. Rules are AI-AGENT-PERMISSIONS then
-CONTEXT :permissions (run settings); the last match wins. No match → the
+  (:documentation "→ (values EFFECT RULE RESOURCES DECISION) for AGENT calling
+NAME on SOURCE. EFFECT is :ALLOW, :ASK or :DENY. Rules are AI-AGENT-PERMISSIONS
+then CONTEXT :permissions (run settings); the last match wins. No match → the
 source's default (TOOL-NEEDS-APPROVAL-P → :ask). An :ask is then answered by
 the saved rules (LIST-PERMISSION-RULES of CONTEXT :permission-store or
 AI-AGENT-PERMISSION-STORE) and CONTEXT :approved-permissions (this run's
 \"always\" replies), appended last; they never turn a deny into an allow.
-Then CONTEXT :permission-policy and *PERMISSION-POLICY* may tighten it.")
+Then CONTEXT :permission-policy and *PERMISSION-POLICY* may tighten it.
+DECISION is the policy-protocol decision behind EFFECT (for POLICY-EXPLAIN), or
+NIL when the source's default or a policy function decided.")
   (:method ((agent ai-agent) source name arguments &key context)
     (let ((resources (tool-permission-resources source name arguments
                                                 :context context)))
-      (multiple-value-bind (effect rule)
+      (multiple-value-bind (effect rule decision)
           (%resources-effect agent source name arguments resources context)
-        (values effect rule resources)))))
+        (values effect rule resources decision)))))
 
 (defun %resources-effect (agent source name arguments resources context)
-  "→ (values EFFECT RULE) of AGENT's rule layers and policies for a call of
-NAME touching RESOURCES (see AGENT-PERMISSION)."
+  "→ (values EFFECT RULE DECISION) of AGENT's rule layers and policies for a call
+of NAME touching RESOURCES (see AGENT-PERMISSION)."
   (let ((rules (append (ai-agent-permissions agent)
                        (coerce-permission-rules
                         (%context-get context :permissions)))))
-    (multiple-value-bind (effect rule)
+    (multiple-value-bind (effect rule decision)
         (permission-rules-effect rules name resources)
       (unless effect
-        (setf effect (if (tool-needs-approval-p source name arguments
+        (setf decision nil
+              effect (if (tool-needs-approval-p source name arguments
                                                 :context context)
                          :ask
                          :allow)))
       (when (eq effect :ask)
         (let ((approved (%approved-rules agent context)))
           (when approved
-            (multiple-value-bind (answer answer-rule)
+            (multiple-value-bind (answer answer-rule answer-decision)
                 (permission-rules-effect (append rules approved) name resources)
               (when (member answer '(:allow :deny))
-                (setf effect answer rule answer-rule))))))
+                (setf effect answer rule answer-rule decision answer-decision))))))
       (dolist (policy (list (%context-get context :permission-policy)
                             *permission-policy*))
-        (multiple-value-bind (tight tight-rule)
+        (multiple-value-bind (tight tight-rule tight-decision)
             (permission-policy-effect policy name resources effect)
           (when (and tight (> (%effect-rank tight) (%effect-rank effect)))
-            (setf effect tight rule tight-rule))))
-      (values effect rule))))
+            (setf effect tight rule tight-rule decision tight-decision))))
+      (values effect rule decision))))
 
 (defun %denied-resources (agent source name arguments resources rule context)
   "The RESOURCES of a denied call that are denied on their own (#26): each
@@ -391,14 +428,15 @@ now. Records a copy of RESOURCES on INV (AGENT-INVOCATION-PERMISSION-RESOURCES).
 The only writer of that record, so it is always the last decision's (#80).
 PHASE (:INITIAL first check, :RECHECK approval reply or always-rule check) goes
 to OBSERVE-AGENT-RUN with :PERMISSION-DECISION."
-  (multiple-value-bind (effect rule resources)
+  (multiple-value-bind (effect rule resources decision)
       (agent-permission (agent-run-agent run) source (agent-invocation-name inv)
                         (agent-invocation-arguments inv)
                         :context (%permission-context run))
     (setf (slot-value inv 'permission-resources) (copy-list resources))
     (observe-agent-run run :permission-decision
                        (list :invocation inv :effect effect :rule rule
-                             :resources (copy-list resources) :phase phase))
+                             :resources (copy-list resources) :phase phase
+                             :decision decision))
     (values effect rule resources)))
 
 (defun %now-allowed-p (run inv)

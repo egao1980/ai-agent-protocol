@@ -271,3 +271,38 @@
     (ok (agent-approve-p agent tool "bash" "make"))
     (ng (agent-approve-p agent tool "bash" "ls"))
     (ok (equal '("*") (tool-permission-resources (make-llm-tool :name "x") "x" "{}")))))
+
+(deftest permission-decision-explains-a-denied-call
+  (let ((rules (%rules '("edit" "*" :allow)
+                       '("edit" "secret/*" :deny :feedback "Use the vault."))))
+    (multiple-value-bind (effect rule decision)
+        (permission-rules-effect rules "edit" '("src/a" "secret/k"))
+      (ok (eq :deny effect))
+      (ok (eq (second rules) rule))
+      (let ((text (policy-protocol:policy-explain decision)))
+        (ok (search "rule: 1 (forbid) on resource \"secret/k\"" text))
+        (ok (search "Use the vault." text))))))
+
+(deftest permission-policy-takes-a-policy
+  (let* ((policy (policy-protocol:make-policy
+                  :name "night"
+                  :rules '((forbid :action "edit" :resource (:prefix "secret/")
+                                   :feedback "Not at night.")
+                           (ask :action "edit" :when (effect allow)))))
+         (layered (policy-protocol:make-layered-policy policy))
+         (tool (make-function-tool :name "edit" :handler #'identity
+                                   :permission-resources #'list))
+         (agent (make-ai-agent :name "a" :permissions '(("edit" "*" :allow)))))
+    (dolist (p (list policy layered))
+      (flet ((decide (path &optional (agent agent))
+               (agent-permission agent tool "edit" path
+                                 :context (list :permission-policy p))))
+        (ok (eq :ask (decide "src/a")) "it sees the effect so far")
+        (multiple-value-bind (effect rule resources decision) (decide "secret/k")
+          (ok (eq :deny effect))
+          (ok (equal "Not at night." (permission-rule-feedback rule)))
+          (ok (equal '("secret/k") resources))
+          (ok (eq :forbid (policy-protocol:decision-effect decision))))
+        (ok (eq :deny (decide "src/a" (make-ai-agent :name "b"
+                                                     :permissions '(("edit" "*" :deny)))))
+            "it cannot loosen a deny")))))

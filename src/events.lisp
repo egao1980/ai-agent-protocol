@@ -28,7 +28,7 @@
      "Instruction files for paths the run touched were added to the history.")
     (:permission "(:invocation, then :rules, or :condition :decision :by)"
      "An approval saved rules, or a call was denied.")
-    (:permission-decision "(:invocation :effect :rule :resources :phase)"
+    (:permission-decision "(:invocation :effect :rule :resources :phase :decision)"
      "The rules were asked about a call. OBSERVE-AGENT-RUN only, not :ON-EVENT.")
     (:subagent "(:event :task, and :condition when it failed)"
      "A background subagent started, reported, failed, was lost or restored.")
