@@ -741,7 +741,7 @@ RUN's open span. Skipped when there is none."
 (defun %without-keyword-args (args keys)
   (loop for (k v) on args by #'cddr
         unless (member k keys :test #'eq)
-          collect k collect v))
+          collect k and collect v))
 
 (defun %with-callback-args (args callback error-callback)
   (append (list :callback callback :error-callback error-callback)

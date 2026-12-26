@@ -543,3 +543,50 @@
         (let ((spans (%invoke-agent-spans)))
           (ok (= 1 (length spans)))
           (ok (eq :ok (telemetry-protocol:telemetry-span-status (first spans)))))))))
+
+;;; #115: the run wrappers replace the caller's callbacks and pass on the other
+;;; keywords, however many of the two callbacks were given
+(defun %one-callback-agent (&rest replies)
+  (make-ai-agent :name "x"
+                 :backend (make-mock-llm-backend :handler (apply #'%scripted replies))
+                 :tools (list (make-function-tool
+                               :name "ask" :approval-required-p t
+                               :handler (lambda (args) (declare (ignore args)) "ok")))
+                 :settings (make-agent-settings :timeout 10)))
+
+(deftest a-run-takes-one-callback
+  (with-recording-agent-telemetry
+    (with-agent-loop
+      (let ((run nil) (failure nil))
+        (testing "only :callback, on a run and on the continued run"
+          (run-ai-agent-async (%one-callback-agent (%resp "one") (%resp "two")) "go"
+                              :callback (lambda (r) (setf run r)))
+          (%drive-until eb el (lambda () run))
+          (ok (equal "one" (agent-run-text run)))
+          (let ((first-run run))
+            (setf run nil)
+            (continue-ai-agent-async first-run "more" :callback (lambda (r) (setf run r)))
+            (%drive-until eb el (lambda () run))
+            (ok (equal "two" (agent-run-text run)))))
+        (testing "only :callback, on a resumed run"
+          (setf run nil)
+          (run-ai-agent-async (%one-callback-agent (%call "c1" "ask" "{}") (%resp "done")) "go"
+                              :callback (lambda (r) (setf run r)))
+          (%drive-until eb el (lambda () run))
+          (let ((paused run))
+            (approve-invocation paused (first (agent-run-pending paused)))
+            (setf run nil)
+            (resume-ai-agent-async paused :callback (lambda (r) (setf run r)))
+            (%drive-until eb el (lambda () run))
+            (ok (equal "done" (agent-run-text run)))))
+        (testing "only :error-callback"
+          (run-ai-agent-async
+           (make-ai-agent :name "y"
+                          :backend (make-mock-llm-backend
+                                    :handler (lambda (&rest args)
+                                               (declare (ignore args))
+                                               (error "no model")))
+                          :settings (make-agent-settings :timeout 10))
+           "go" :error-callback (lambda (c) (setf failure c)))
+          (%drive-until eb el (lambda () failure))
+          (ok (typep failure 'error)))))))
