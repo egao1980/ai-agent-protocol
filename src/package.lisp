@@ -274,6 +274,7 @@
    #:durable-wait-input
    #:durable-step-recorded
    #:durable-recorded-steps
-   #:durable-state-version))
+   #:durable-state-version
+   #:agent-run-rich-output-count))
 
 (in-package #:ai-agent-protocol)

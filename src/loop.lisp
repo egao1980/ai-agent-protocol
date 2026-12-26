@@ -269,6 +269,11 @@ classifying, approval): the permission context, with :RUN (#42)."
         (setf (%agent-run-rich-tool-turns run)
               (remove-if-not (lambda (cell) (gethash (car cell) live)) rich))))))
 
+(defun agent-run-rich-output-count (run)
+  "How many rich tool outputs (images, files) RUN holds to send again with each
+step. A compaction that drops their turns frees them."
+  (length (%agent-run-rich-tool-turns run)))
+
 (defun %rich-output-turn (invs)
   "One :user turn: per invocation of INVS, in order, a text part
 \"[output of tool NAME (ID)]\" followed by its parts (the same objects)."

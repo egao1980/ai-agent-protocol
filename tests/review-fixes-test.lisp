@@ -261,9 +261,9 @@ the resource and answers \"edited PATH\"; RAN collects the paths."
 since 0.23.4: mcp-protocol 0.9.0, llm-protocol 0.14.0 and task-protocol 0.7.0
 export what src/ needed. Keep it empty.")
 
-(defun %foreign-internals (dir &key exclude)
+(defun %foreign-internals (dir &key exclude (ours "ai-agent-protocol"))
   "Every pkg::name in DIR's .lisp files (but EXCLUDE, a file name) whose
-package is not ours."
+package name does not start with OURS (NIL: every one)."
   (let ((out '()))
     (dolist (file (directory (merge-pathnames "**/*.lisp" dir)) out)
       (unless (equal exclude (file-namestring file))
@@ -283,7 +283,7 @@ package is not ours."
                                   (length text)))
                           (pkg (string-downcase (subseq text (1+ from) pos))))
                      (unless (or (zerop (length pkg))
-                                 (eql 0 (search "ai-agent-protocol" pkg)))
+                                 (and ours (eql 0 (search ours pkg))))
                        (pushnew (string-downcase (subseq text (1+ from) to)) out
                                 :test #'equal))
                      (setf start (+ pos 2)))))))))
@@ -293,9 +293,9 @@ package is not ours."
     (testing "src uses only the internals waiting on an export"
       (ok (null (set-difference (%foreign-internals (merge-pathnames "src/" root))
                                 *known-foreign-internals* :test #'equal))))
-    (testing "tests use none"
+    (testing "tests use none, of this system either (#69)"
       (ok (null (%foreign-internals (merge-pathnames "tests/" root)
-                                    :exclude "review-fixes-test.lisp"))))))
+                                    :exclude "review-fixes-test.lisp" :ours nil))))))
 
 ;;; #90: a symbol looked up by name hides a missing dependency until run time
 (deftest src-looks-up-no-symbol-by-name

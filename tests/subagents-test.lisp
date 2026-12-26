@@ -214,11 +214,21 @@
       (ok (eq :canceled (subagent-task-status (find-subagent-task run "sub-1")))))))
 
 (deftest subagent-report-escapes-attributes
-  (let* ((task (make-instance 'ai-agent-protocol::subagent-task
-                              :id "a\"<1" :agent (make-ai-agent :name "x&y")))
-         (turn (ai-agent-protocol::%subagent-report-turn task "body")))
-    (ok (equal "<subagent id=\"a&quot;&lt;1\" name=\"x&amp;y\">body</subagent>"
-               (turn-text turn)))))
+  (with-agent-loop
+    (let* ((name "x&\"<y")
+           (helper (make-ai-agent :name name :backend (%slow-echo 0)))
+           (parent (make-ai-agent
+                    :name "lead"
+                    :backend (%parent-backend
+                              (lambda (turns reports)
+                                (cond ((plusp reports) (%say (turn-text (%last-turn turns))))
+                                      ((eq :tool (llm-turn-role (%last-turn turns)))
+                                       (%say "waiting"))
+                                      (t (%call "c1" "subagent" (%spawn-args name "dig"))))))
+                    :tools (list (make-subagent-tool (list helper)))))
+           (run (run-ai-agent parent "go")))
+      (ok (equal "<subagent id=\"sub-1\" name=\"x&amp;&quot;&lt;y\">echo: dig</subagent>"
+                 (agent-run-text run))))))
 
 (deftest invocation-ids-are-uuid-v7
   (let ((a (agent-invocation-id (make-agent-invocation :name "t")))

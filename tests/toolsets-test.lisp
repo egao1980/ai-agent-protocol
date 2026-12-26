@@ -283,18 +283,16 @@
 (deftest rich-tool-turns-pruned-on-compaction
   (with-agent-loop
     (multiple-value-bind (run seen) (%rich-compaction-run)
-      ;; Internal slot of this system: memory held is not observable otherwise.
-      (let ((rich (ai-agent-protocol::%agent-run-rich-tool-turns run)))
-        (ok (eq :stop (agent-run-finish-reason run)))
-        (testing "only tool turns still in history keep their rich entry"
-          (ok (every (lambda (cell) (member (car cell) (agent-run-turns run) :test #'eq)) rich))
-          (ok (= 1 (length rich))))
-        (testing "a kept rich turn still sends its parts"
-          (ok (some #'llm-image-part-p
-                    (mapcan (lambda (turn) (copy-list (llm-turn-parts turn)))
-                            (car (last seen))))))
-        (testing "call/result pairs stay together in every request"
-          (ok (every #'%pairs-intact-p seen)))))))
+      (ok (eq :stop (agent-run-finish-reason run)))
+      (testing "only the tool turn still in history keeps its rich output"
+        (ok (= 1 (count :tool (agent-run-turns run) :key #'llm-turn-role)))
+        (ok (= 1 (agent-run-rich-output-count run))))
+      (testing "a kept rich turn still sends its parts"
+        (ok (some #'llm-image-part-p
+                  (mapcan (lambda (turn) (copy-list (llm-turn-parts turn)))
+                          (car (last seen))))))
+      (testing "call/result pairs stay together in every request"
+        (ok (every #'%pairs-intact-p seen))))))
 
 ;;; #42: the loop lists, routes and classifies with the run's context, not NIL.
 
