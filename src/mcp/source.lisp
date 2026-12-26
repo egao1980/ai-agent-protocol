@@ -213,15 +213,8 @@ fetched on every call."
 (defun %json-null-p (x)
   (or (null x) (eq x :null) (eq x 'null)))
 
-(defun %ensure-json-backend ()
-  "json-protocol's ENCODE / DECODE need a bound *JSON-BACKEND*. Signals
-TOOL-UNAVAILABLE when none is loaded."
-  (unless json-protocol:*json-backend*
-    (error 'tool-unavailable :message "no json-protocol backend is loaded")))
-
 (defun %json-text (value)
   "Compact JSON text of VALUE (json-protocol:encode)."
-  (%ensure-json-backend)
   (json-protocol:encode value))
 
 (defun %content-text (item)

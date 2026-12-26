@@ -9,16 +9,13 @@
 (defun decode-tool-arguments (arguments)
   "→ the hash table of a tool call's ARGUMENTS: a hash table as is, NIL or blank
 text as an empty one, or the text of a JSON object. Anything else signals
-TOOL-INPUT-ERROR. Without a JSON backend: TOOL-UNAVAILABLE."
+TOOL-INPUT-ERROR."
   (cond
     ((hash-table-p arguments) arguments)
     ((or (null arguments) (and (stringp arguments) (%blank-p arguments)))
      (make-hash-table :test 'equal))
     ((not (stringp arguments))
      (error 'tool-input-error :message "arguments must be a JSON object"))
-    ((null json-protocol:*json-backend*)
-     (error 'tool-unavailable
-            :message "no json-protocol backend is loaded to read the arguments"))
     (t
      (let ((parsed (try-parse-json-output arguments)))
        (unless (hash-table-p parsed)

@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.28.0**.
+Version **0.28.1**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -262,7 +262,7 @@ With steer-protocol **0.3**, `AGENTS.md` files are loaded when a tool call first
 
 ### Background subagents
 
-`make-subagent-tool (agents &key name description)` gives the model a `subagent` tool (`{"agent", "prompt"}` to start, `{"id", "prompt"}` to continue). Arguments are JSON, so load a `json-protocol` backend (e.g. `json-backend-jzon`).
+`make-subagent-tool (agents &key name description)` gives the model a `subagent` tool (`{"agent", "prompt"}` to start, `{"id", "prompt"}` to continue). Arguments are JSON, read with `json-protocol`.
 
 - The call returns at once with an id (`sub-1`, …); the child runs beside the parent on the same event loop. The tool description tells the model not to poll: the result arrives in its inbox.
 - When the child finishes, its last reply is queued in the parent's inbox (`agent-run-post`) and injected before the parent's next generate as a user turn `<subagent id="sub-1" name="helper">text</subagent>` (`status="failed"` / `"paused"` when it failed or waits for approval).
