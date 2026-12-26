@@ -353,9 +353,7 @@ TOOL-INPUT-ERROR on anything else; TOOL-UNAVAILABLE without a JSON backend."
     ((hash-table-p arguments) arguments)
     ((not (stringp arguments))
      (error 'tool-input-error :message "arguments must be a JSON object"))
-    ((null (and (find-package '#:json-protocol)
-                (let ((sym (find-symbol "*JSON-BACKEND*" '#:json-protocol)))
-                  (and sym (symbol-value sym)))))
+    ((null json-protocol:*json-backend*)
      (error 'tool-unavailable
             :message "no json-protocol backend is loaded to read the arguments"))
     (t

@@ -296,3 +296,12 @@ package is not ours."
     (testing "tests use none"
       (ok (null (%foreign-internals (merge-pathnames "tests/" root)
                                     :exclude "review-fixes-test.lisp"))))))
+
+;;; #90: a symbol looked up by name hides a missing dependency until run time
+(deftest src-looks-up-no-symbol-by-name
+  (let ((src (merge-pathnames "src/" (asdf:system-source-directory "ai-agent-protocol"))))
+    (dolist (file (directory (merge-pathnames "**/*.lisp" src)))
+      (let ((text (uiop:read-file-string file)))
+        (ok (notany (lambda (name) (search name text))
+                    '("find-symbol" "find-package" "symbol-call"))
+            (enough-namestring file src))))))

@@ -6,7 +6,7 @@
   :depends-on ((:version "llm-protocol" "0.11.1") "event-protocol" "bordeaux-threads"
                (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
                ;; 0.21.0: call ids (UUIDv7), escaped prompt-tag attributes
-               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0"))
+               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") "json-protocol")
   :properties (:cl-repo
                (:ci (:with ("ai-agent-protocol/mcp"
                             "ai-agent-protocol/policy"
@@ -42,7 +42,8 @@
   :license "MIT"
   :depends-on ((:version "ai-agent-protocol" "0.23.0") (:version "mcp-protocol" "0.9.0")
                (:version "llm-protocol" "0.14.0")
-               "bordeaux-threads")
+               "bordeaux-threads"
+               "json-protocol")
   :serial t
   :pathname "src/mcp"
   :components ((:file "package")

@@ -213,18 +213,16 @@ fetched on every call."
 (defun %json-null-p (x)
   (or (null x) (eq x :null) (eq x 'null)))
 
-(defun %json-backend ()
-  "json-protocol's ENCODE / DECODE need a bound *JSON-BACKEND* (soft use, as
-llm-protocol). Signals TOOL-UNAVAILABLE when none is loaded."
-  (let* ((pkg (find-package '#:json-protocol))
-         (backend (and pkg (find-symbol "*JSON-BACKEND*" pkg))))
-    (unless (and backend (boundp backend) (symbol-value backend))
-      (error 'tool-unavailable :message "no json-protocol backend is loaded"))
-    pkg))
+(defun %ensure-json-backend ()
+  "json-protocol's ENCODE / DECODE need a bound *JSON-BACKEND*. Signals
+TOOL-UNAVAILABLE when none is loaded."
+  (unless json-protocol:*json-backend*
+    (error 'tool-unavailable :message "no json-protocol backend is loaded")))
 
 (defun %json-text (value)
   "Compact JSON text of VALUE (json-protocol:encode)."
-  (funcall (find-symbol "ENCODE" (%json-backend)) value))
+  (%ensure-json-backend)
+  (json-protocol:encode value))
 
 (defun %content-text (item)
   "The text an MCP content ITEM contributes to a tool result, or NIL."
@@ -275,7 +273,7 @@ is not a JSON object signals AGENT-ERROR."
               (zerop (length (string-trim '(#\Space #\Tab #\Return #\Newline) arguments)))))
      (mcp-protocol:json-object))
     ((stringp arguments)
-     (%json-backend)
+     (%ensure-json-backend)
      (let ((parsed (try-parse-json-output arguments)))
        (unless (hash-table-p parsed)
          (error 'agent-error :message "arguments must be a JSON object"))

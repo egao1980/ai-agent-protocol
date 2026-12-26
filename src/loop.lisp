@@ -1158,7 +1158,7 @@ USE-VALUE to a handler bound around the loop.)"
          (handle (make-instance 'agent-run-handle))
          (extra (copy-list tools))
          (sid (%agent-session agent nil session))
-         (dur (%coerce-durability durability))
+         (dur (coerce-agent-durability durability))
          (run (make-agent-run
                :agent agent
                :turns (prepare-agent-turns agent turns
@@ -1191,7 +1191,7 @@ USE-VALUE to a handler bound around the loop.)"
   (when on-part
     (setf (agent-run-on-part run) on-part))
   (when durability
-    (setf (agent-run-durability run) (%coerce-durability durability))
+    (setf (agent-run-durability run) (coerce-agent-durability durability))
     (%init-journal-state run))
   (setf (agent-run-finish-reason run) nil)
   (let ((ready (remove-if-not (lambda (i)
