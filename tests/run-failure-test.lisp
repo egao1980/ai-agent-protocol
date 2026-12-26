@@ -211,3 +211,56 @@ subagent's status then."
       (setf calls 0)
       (run-ai-agent agent "again")
       (ok (= 1 calls) "a later run keeps the agent's limit"))))
+
+;;; --- #99: a timeout ends the run it was waiting for ---
+
+(deftest a-timed-out-run-is-canceled-and-does-not-touch-the-next-await
+  (with-agent-loop
+    (let* ((calls 0)
+           (events '())
+           (slow (make-ai-agent
+                  :name "slow"
+                  :backend (make-mock-llm-backend
+                            :handler (lambda (b turns &key &allow-other-keys)
+                                       (declare (ignore b turns))
+                                       (incf calls)
+                                       (sleep 0.3)
+                                       (%call "c1" "t" "{}")))
+                  :tools (list (make-function-tool
+                                :name "t"
+                                :handler (lambda (args) (declare (ignore args)) "ok")))
+                  :settings (make-agent-settings :timeout 0.1)))
+           (timed-out nil))
+      (ok (signals (run-ai-agent slow "hi"
+                                 :on-event (lambda (kind payload)
+                                             (when (eq kind :started) (setf timed-out payload))
+                                             (push kind events)))
+                   'agent-timeout))
+      (let ((next (run-ai-agent (make-ai-agent :name "next" :backend (%slow-echo 0.8)) "hello")))
+        (ok (agent-run-p next) "the second await returns its own run")
+        (ok (equal "echo: hello" (and next (agent-run-text next)))))
+      (ok (eq :canceled (agent-run-finish-reason timed-out)))
+      (ok (= 1 calls) "no generate after the timeout")
+      (ok (eq :finished (first events))))))
+
+(deftest a-late-tool-result-does-not-touch-the-next-await
+  (with-agent-loop
+    (let ((finish nil))
+      (let ((tool (make-function-tool :name "t" :async-p t
+                                      :handler (lambda (args ok err)
+                                                 (declare (ignore args err))
+                                                 (setf finish ok)))))
+        ;; Await a tool that never answers in time.
+        (ok (signals (run-ai-agent
+                      (make-ai-agent :name "x"
+                                     :backend (make-mock-llm-backend
+                                               :handler (%scripted (%call "c1" "t" "{}")))
+                                     :tools (list tool)
+                                     :settings (make-agent-settings :timeout 0.1))
+                      "hi")
+                     'agent-timeout)))
+      (funcall finish "late")
+      (ok (equal "echo: hello"
+                 (agent-run-text
+                  (run-ai-agent (make-ai-agent :name "next" :backend (%slow-echo 0.1))
+                                "hello")))))))

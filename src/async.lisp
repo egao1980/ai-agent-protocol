@@ -70,28 +70,35 @@ see *PROPAGATED-SPECIALS* as here."
     nil))
 
 (defun %await (start-fn &key timeout)
-  "Drive the bound loop until START-FN's callback/error-callback fires."
+  "Drive the bound loop until START-FN's callback/error-callback fires. After
+TIMEOUT seconds signal AGENT-TIMEOUT; a run START-FN started (it returned the
+handle) is canceled then. Callbacks that come later do nothing: they must not
+stop the loop under another await (#99)."
   (multiple-value-bind (eb el) (%event-context)
     (let ((result nil)
           (err nil)
-          (done nil))
-      (funcall start-fn
-               (lambda (value)
-                 (setf result value done t)
-                 (event:stop eb el))
-               (lambda (c)
-                 (setf err c done t)
-                 (event:stop eb el)))
-      (when timeout
-        (event:sleep* eb el timeout
-                      :callback (lambda ()
-                                  (unless done
-                                    (setf err (make-condition
-                                               'agent-timeout
-                                               :message "agent await timed out")
-                                          done t)
-                                    (event:stop eb el)))))
-      (event:run eb el :stop-when-idle nil)
+          (done nil)
+          (timer nil))
+      (flet ((finish (value condition)
+               (unless done
+                 (setf result value err condition done t)
+                 (when timer (event:cancel eb timer))
+                 (event:stop eb el))))
+        (let ((started (funcall start-fn
+                                (lambda (value) (finish value nil))
+                                (lambda (c) (finish nil c)))))
+          (when (and timeout (not done))
+            (setf timer
+                  (event:sleep*
+                   eb el timeout
+                   :callback (lambda ()
+                               (setf timer nil)
+                               (finish nil (make-condition
+                                            'agent-timeout
+                                            :message "agent await timed out"))
+                               (when (agent-run-handle-p started)
+                                 (cancel-agent-run started)))))))
+        (event:run eb el :stop-when-idle nil))
       (when err (error err))
       result)))
 
