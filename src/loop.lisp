@@ -537,6 +537,11 @@ an AGENT-TOOL-OUTPUT, or anything else (printed)."
       (%apply-tool-plist run inv plist)
       (funcall done))))
 
+(defun %nested-agent-canceled-p (inv)
+  "T when INV ran an agent that was canceled, as its run was."
+  (let ((handle (%agent-invocation-nested-handle inv)))
+    (and handle (agent-run-handle-canceled-p handle))))
+
 (defun %tool-failed (run inv key c done fail)
   "INV's tool failed with C: offer the AGENT-TOOL-ERROR restarts, record the
 outcome, then call DONE, or FAIL with C when it fails the run."
@@ -568,7 +573,7 @@ outcome, then call DONE, or FAIL with C when it fails the run."
       (%record-tool-failure run inv c))
     ;; A failure of the run is shown to observers, not journaled: a resumed run
     ;; calls the tool again.
-    (unless (eq act :fail)
+    (unless (or (eq act :fail) (%nested-agent-canceled-p inv))
       (%durable-record-step run "tool"
                             (list :status (agent-invocation-status inv)
                                   :result (agent-invocation-result inv)
@@ -578,6 +583,13 @@ outcome, then call DONE, or FAIL with C when it fails the run."
     (if (eq act :fail)
         (funcall fail c)
         (funcall done))))
+
+(defun %cancel-nested-agents (run)
+  "Cancel the agents RUN is running as tools."
+  (dolist (inv (agent-run-invocations run))
+    (let ((handle (%agent-invocation-nested-handle inv)))
+      (when (and handle (eq :running (agent-invocation-status inv)))
+        (cancel-agent-run handle)))))
 
 (defun %invoke-one-tool (run inv done fail)
   (let ((key (%tool-step-key run inv)))
@@ -591,18 +603,24 @@ outcome, then call DONE, or FAIL with C when it fails the run."
          (funcall done))
         (t
          ;; :ALWAYS — a call that ends after the run failed is still journaled.
-         (invoke-tool-async (agent-invocation-source inv)
-                            (agent-invocation-name inv)
-                            (agent-invocation-arguments inv)
-                            :context (list :run run :invocation inv)
-                            :callback (%on-run run
-                                               (lambda (result)
-                                                 (%tool-succeeded run inv key result done))
-                                               :always t)
-                            :error-callback (%on-run run
-                                                     (lambda (c)
-                                                       (%tool-failed run inv key c done fail))
-                                                     :always t)))))))
+         (let ((token (invoke-tool-async
+                       (agent-invocation-source inv)
+                       (agent-invocation-name inv)
+                       (agent-invocation-arguments inv)
+                       :context (list :run run :invocation inv)
+                       :callback (%on-run run
+                                          (lambda (result)
+                                            (%tool-succeeded run inv key result done))
+                                          :always t)
+                       :error-callback (%on-run run
+                                                (lambda (c)
+                                                  (%tool-failed run inv key c done fail))
+                                                :always t))))
+           (when (agent-run-handle-p token)
+             (setf (%agent-invocation-nested-handle inv) token)
+             ;; A cancel that landed before the handle was here did not see it.
+             (when (%canceled-p run)
+               (cancel-agent-run token)))))))))
 
 (defun %supersede-step-calls (run invs handoff)
   "Settle every call of INVS still open (approved, asked, deferred, a second

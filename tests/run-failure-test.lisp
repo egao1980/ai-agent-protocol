@@ -264,3 +264,93 @@ subagent's status then."
                  (agent-run-text
                   (run-ai-agent (make-ai-agent :name "next" :backend (%slow-echo 0.1))
                                 "hello")))))))
+
+;;; --- #100: an agent as a tool that does not finish ---
+
+(defun %manager (child &rest responses)
+  "An agent whose model calls CHILD (an agent called researcher), then answers
+RESPONSES."
+  (make-ai-agent :name "manager"
+                 :backend (make-mock-llm-backend
+                           :handler (apply #'%scripted
+                                           (%call "c1" "researcher" "q") responses))
+                 :tools (list child)
+                 :settings (make-agent-settings :timeout 10)))
+
+(deftest-parametrize nested-agent-that-pauses-is-a-tool-error
+    ((handler)
+     ((lambda (args) (declare (ignore args)) "ok")) ; :approval
+     (nil))                                         ; :deferred
+  (with-agent-loop
+    (let* ((child (make-ai-agent
+                   :name "researcher"
+                   :backend (make-mock-llm-backend
+                             :handler (%scripted (%call "n1" "fetch" "{}")))
+                   :tools (list (make-function-tool :name "fetch" :handler handler
+                                                    :approval-required-p t))))
+           (run (run-ai-agent (%manager child (%resp "done")) "ask"))
+           (inv (first (agent-run-invocations run))))
+      (ok (eq :stop (agent-run-finish-reason run)))
+      (ok (eq :error (agent-invocation-status inv)))
+      (ok (agent-invocation-error-p inv))
+      (ok (search "fetch" (agent-invocation-result inv))
+          "the result names the call the child waits for"))))
+
+(deftest canceling-a-run-cancels-its-nested-agent
+  (with-agent-loop
+    (let* ((calls 0)
+           (parent nil)
+           (child (make-ai-agent
+                   :name "researcher"
+                   :backend (make-mock-llm-backend
+                             :handler (lambda (b turns &key &allow-other-keys)
+                                        (declare (ignore b turns))
+                                        (incf calls)
+                                        (sleep 0.3)
+                                        (%call "n1" "look" "{}")))
+                   :tools (list (make-function-tool
+                                 :name "look"
+                                 :handler (lambda (args) (declare (ignore args)) "seen")))))
+           (start (get-internal-real-time))
+           (run (run-ai-agent
+                 (%manager child (%resp "done")) "ask"
+                 :on-event (lambda (kind payload)
+                             (case kind
+                               (:started (setf parent payload))
+                               (:invocation
+                                (when (eq :running (agent-invocation-status payload))
+                                  (event-protocol:sleep*
+                                   event-protocol:*event-backend*
+                                   event-protocol:*event-loop* 0.1
+                                   :callback (lambda () (cancel-agent-run parent))))))))))
+      (ok (eq :canceled (agent-run-finish-reason run)))
+      (ok (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 0.28)
+          "without waiting for the child's generate")
+      ;; Give a child that was not canceled the time to go on.
+      (run-ai-agent (make-ai-agent :name "other" :backend (%slow-echo 0.6)) "wait")
+      (ok (= 1 calls) "the child takes no further step"))))
+
+(deftest a-canceled-nested-agent-runs-again-on-replay
+  (with-agent-loop
+    (let* ((journal (task-protocol:make-in-memory-journal))
+           (parent nil)
+           (child (lambda (delay)
+                    (make-ai-agent :name "researcher" :backend (%slow-echo delay))))
+           (run (run-ai-agent
+                 (%manager (funcall child 0.5) (%resp "done")) "ask"
+                 :durability (%dur journal "nested")
+                 :on-event (lambda (kind payload)
+                             (case kind
+                               (:started (setf parent payload))
+                               (:invocation
+                                (when (eq :running (agent-invocation-status payload))
+                                  (event-protocol:defer
+                                      event-protocol:*event-backend*
+                                      event-protocol:*event-loop*
+                                    (lambda () (cancel-agent-run parent))))))))))
+      (ok (eq :canceled (agent-run-finish-reason run)))
+      (let ((again (run-ai-agent (%manager (funcall child 0) (%resp "done")) "ask"
+                                 :durability (%dur journal "nested"))))
+        (ok (equal "echo: q" (agent-invocation-result
+                              (first (agent-run-invocations again))))
+            "the cancel is not journaled as the tool's result")))))

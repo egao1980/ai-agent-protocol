@@ -80,6 +80,24 @@ TOOL-NEEDS-APPROVAL-P on the source).")
     (declare (ignore name arguments context))
     (function-tool-approval-required-p tool)))
 
+(defun %nested-agent-done (run ok err)
+  "RUN, an agent called as a tool, stopped: its text goes to OK. One that waits
+for an approval or an external result, or was canceled, has no answer: that is a
+TOOL-UNAVAILABLE for ERR (#100)."
+  (flet ((unavailable (control &rest args)
+           (funcall err (make-condition 'tool-unavailable
+                                        :message (apply #'format nil control args)))))
+    (let ((name (ai-agent-name (agent-run-agent run))))
+      (case (agent-run-finish-reason run)
+        ((:approval :deferred)
+         ;; Nobody can resume it: its background subagents would run on.
+         (%cancel-subagents run)
+         (unavailable "agent ~a stopped to wait for ~{~a~^, ~}, which cannot be ~
+                       approved or answered in a nested agent"
+                      name (mapcar #'agent-invocation-name (agent-run-pending run))))
+        (:canceled (unavailable "agent ~a was canceled" name))
+        (t (funcall ok (or (agent-run-text run) "")))))))
+
 (defgeneric invoke-tool-async (source name arguments &key context callback
                                error-callback)
   (:documentation "Async primitive. CALLBACK gets a string (or already-stringified
@@ -141,8 +159,7 @@ Sync handlers run off the event loop. An AI-AGENT source runs as a subagent.")
           (if (and (stringp arguments) (plusp (length arguments)))
               arguments
               (or arguments ""))
-          :callback (lambda (nested)
-                      (funcall ok (or (agent-run-text nested) "")))
+          :callback (lambda (nested) (%nested-agent-done nested ok err))
           :error-callback err))))))
 
 (defgeneric invoke-tool (source name arguments &key context)
@@ -156,13 +173,15 @@ Sync handlers run off the event loop. An AI-AGENT source runs as a subagent.")
 
 (defgeneric cancel-agent-run (handle)
   (:documentation "Cancel an in-flight RUN-AI-AGENT-ASYNC handle. Background
-subagents the run started are canceled too; a run waiting for them finishes
-as :canceled. A run waiting for a generate (0.19.0) or a retry backoff finishes
-as :canceled at once; the late parts and response of that generate are dropped.")
+subagents the run started and agents it is running as tools are canceled too; a
+run waiting for them finishes as :canceled. A run waiting for a generate (0.19.0)
+or a retry backoff finishes as :canceled at once; the late parts and response of
+that generate are dropped.")
   (:method ((handle agent-run-handle))
     (setf (agent-run-handle-canceled-p handle) t)
     (let ((run (agent-run-handle-run handle)))
       (when run
+        (%cancel-nested-agents run)
         (%cancel-subagents run)))
     handle)
   (:method ((run agent-run))

@@ -148,6 +148,7 @@ failure takes RUN's background subagents with it."
             (err (lambda (condition)
                    (when (settle)
                      (setf (agent-run-waiter run) nil)
+                     (%cancel-nested-agents run)
                      (%cancel-subagents run)
                      (funcall (or error-callback #'error) condition)))))
         (setf (run-drive-fail drive) err

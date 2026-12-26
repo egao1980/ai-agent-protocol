@@ -183,6 +183,8 @@ NIL as unverified. Read-only: only the run records it (0.24.0, #80)."))
    (structured :initarg :structured :accessor agent-invocation-structured :initform nil)
    ;; 0.16.1 (#51): the output asked to end the run (cleared once it has)
    (end-run-p :initarg :end-run-p :accessor agent-invocation-end-run-p :initform nil)
+   ;; internal: the AGENT-RUN-HANDLE of a nested agent, while it runs (#100)
+   (nested-handle :accessor %agent-invocation-nested-handle :initform nil)
    ;; 0.24.0 (#80): resources of the last permission decision; written only by
    ;; %DECIDE-PERMISSION (no initarg, no public writer)
    (permission-resources :initform nil
