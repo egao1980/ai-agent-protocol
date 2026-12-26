@@ -94,6 +94,7 @@ BOX's car collects the turns each generate saw, oldest first."
 (deftest instructions-off-without-config
   (with-agent-loop
     (with-fixture (root instr-project)
+      (declare (ignore root))
       (let* ((box (list nil))
              (agent (%instr-agent
                      (%scripted-backend '(("read" . "{\"path\": \"src/a.lisp\"}") "done")

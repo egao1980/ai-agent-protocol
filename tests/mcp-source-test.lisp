@@ -106,7 +106,7 @@
   (ok (equal '(:retry :failed :error) ai-agent-protocol/mcp:+tool-error-behaviors+)))
 
 (deftest mcp-source-lists-tools
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (let* ((src (ai-agent-protocol/mcp:make-mcp-tool-source client))
            (tools (list-agent-tools src))
            (names (mapcar #'llm-tool-name tools)))
@@ -119,7 +119,7 @@
       (ok (not (tool-executable-p src "nope"))))))
 
 (deftest mcp-source-tool-metadata
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (let ((src (ai-agent-protocol/mcp:make-mcp-tool-source client)))
       (ok (typep (ai-agent-protocol/mcp:find-mcp-tool src "echo") 'mcp-protocol:mcp-tool))
       (ok (null (ai-agent-protocol/mcp:find-mcp-tool src "nope")))
@@ -158,14 +158,14 @@
       (ok (= 2 (counting-server-lists server))))))
 
 (deftest mcp-source-text-result
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (let ((src (ai-agent-protocol/mcp:make-mcp-tool-source client)))
       (ok (equal "hi" (%invoke src "echo" "{\"msg\":\"hi\"}")))
       (ok (equal "" (%invoke src "echo" "")))
       (ok (typep (nth-value 1 (%invoke src "echo" "[1,2]")) 'agent-error)))))
 
 (deftest mcp-source-image-result
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (let* ((src (ai-agent-protocol/mcp:make-mcp-tool-source client))
            (out (%invoke src "multi")))
       (ok (typep out 'agent-tool-output))
@@ -177,7 +177,7 @@
         (ok (equal "iVBORw0KGgo=" (llm-image-part-data part)))))))
 
 (deftest mcp-source-structured-result
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (let* ((src (ai-agent-protocol/mcp:make-mcp-tool-source client))
            (out (%invoke src "structured")))
       (ok (typep out 'agent-tool-output))
@@ -189,7 +189,7 @@
      (:retry 'ai-agent-protocol/mcp:mcp-tool-result-error t)
      (:failed 'ai-agent-protocol/mcp:mcp-tool-result-error nil)
      (:error 'ai-agent-protocol/mcp:mcp-tool-run-error nil))
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (let ((src (ai-agent-protocol/mcp:make-mcp-tool-source client :tool-error-behavior behavior)))
       (multiple-value-bind (result err) (%invoke src "fails")
         (ok (null result))
@@ -199,7 +199,7 @@
           (ok (eq retryable (ai-agent-protocol/mcp:mcp-tool-result-error-retryable err))))))))
 
 (deftest mcp-source-transport-error-is-not-a-tool-error
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (let ((src (ai-agent-protocol/mcp:make-mcp-tool-source client)))
       (list-agent-tools src)
       (rpc-backend-stdio:close-stdio-rpc-transport (mcp-protocol:mcp-client-transport client) :force t)
@@ -209,7 +209,7 @@
         (ok (not (typep err 'ai-agent-protocol/mcp:mcp-tool-result-error)))))))
 
 (deftest mcp-source-timeout
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (let ((src (ai-agent-protocol/mcp:make-mcp-tool-source client :timeout 0.5)))
       (ok (typep (nth-value 1 (%invoke src "slow")) 'mcp-protocol:mcp-timeout)))))
 
@@ -243,7 +243,7 @@
     (ok (= nparts (length (agent-tool-output-parts out))))))
 
 (deftest mcp-source-through-the-agent-prefixed
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (with-agent-loop
       (let* ((src (make-prefixed-tool-source (ai-agent-protocol/mcp:make-mcp-tool-source client)
                                              "mcp__fake__"))
@@ -271,7 +271,7 @@
         (ok (equal "via agent" (agent-invocation-result inv)))))))
 
 (deftest mcp-source-error-result-through-the-agent
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (with-agent-loop
       (let* ((src (ai-agent-protocol/mcp:make-mcp-tool-source client))
              (backend (make-mock-llm-backend
@@ -297,7 +297,7 @@
                                client :tool-error-behavior behavior))))
 
 (deftest mcp-source-error-behavior-fails-the-run
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (with-agent-loop
       (let ((seen nil))
         (ok (signals (handler-bind ((agent-tool-error (lambda (c) (setf seen c))))
@@ -307,7 +307,7 @@
         (ok (eq :fatal (tool-failure-kind (agent-tool-error-cause seen))))))))
 
 (deftest mcp-source-error-behavior-handler-skips
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (with-agent-loop
       (let* ((run (with-auto-skip-tool (run-ai-agent (%fails-agent client :error) "go")))
              (inv (first (agent-run-invocations run))))
@@ -319,7 +319,7 @@
     ((behavior)
      (:retry)
      (:failed))
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (with-agent-loop
       (let* ((run (run-ai-agent (%fails-agent client behavior) "go"))
              (inv (first (agent-run-invocations run))))
@@ -327,7 +327,7 @@
         (ok (agent-invocation-error-p inv))))))
 
 (deftest tool-error-abort-fails-the-run
-  (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
+  (with-fixtures ((client fake-mcp-client))
     (with-agent-loop
       (ok (signals (handler-bind ((agent-tool-error
                                     (lambda (c)
