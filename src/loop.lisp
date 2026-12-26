@@ -338,6 +338,7 @@ Rich entries whose tool turn is gone are pruned first (#43)."
          (inv (make-agent-invocation
                :id (llm-tool-call-part-id call) ; NIL → MAKE-AGENT-INVOCATION picks one
                :name name :arguments args :source source)))
+    (setf (%agent-invocation-model-arguments inv) args)
     (cond
       ((%handoff-for run name)
        (setf (agent-invocation-status inv) :handoff
@@ -372,6 +373,7 @@ Rich entries whose tool turn is gone are pruned first (#43)."
        (setf (agent-invocation-status inv) :approved)))
     (%emit-invocation run inv)
     (%apply-journaled-hitl run inv)
+    (%apply-journaled-completion run inv)
     inv))
 
 (defun %read-approval-feedback ()

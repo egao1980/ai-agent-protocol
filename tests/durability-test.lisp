@@ -101,6 +101,73 @@
                               :key #'agent-invocation-name
                               :test #'equal))))))))))
 
+;;; #102: what was approved is what a replay runs
+(deftest durability-replays-the-edited-arguments-of-an-approval
+  (with-agent-loop
+    (let* ((ran (list nil))
+           (agent (%path-tool-agent
+                   ran
+                   (list (%calls-response (%edit-call "c1" "a.txt")) (%text-response "done"))
+                   :permissions '(("edit" "*" :ask) ("edit" "secret*" :deny))))
+           (journal (task-protocol:make-in-memory-journal))
+           (run (run-ai-agent agent "go" :durability (%dur journal "edited")))
+           (inv (first (agent-run-pending run))))
+      (setf (agent-invocation-arguments inv) "{\"path\":\"b.txt\"}")
+      (approve-invocation run inv)
+      ;; The process dies here: RUN is dropped before the tool runs.
+      (let ((replayed (run-ai-agent agent "go" :durability (%dur journal "edited"))))
+        (ok (eq :stop (agent-run-finish-reason replayed)))
+        (ok (equal '("b.txt") (car ran)) "the handler gets the approved arguments")
+        (ok (equal '("b.txt") (agent-invocation-permission-resources
+                               (first (agent-run-invocations replayed)))))))))
+
+(deftest durability-replay-denies-edited-arguments-the-rules-refuse-now
+  (with-agent-loop
+    (let* ((ran (list nil))
+           (responses (list (%calls-response (%edit-call "c1" "a.txt"))
+                            (%text-response "done")))
+           (journal (task-protocol:make-in-memory-journal))
+           (run (run-ai-agent (%path-tool-agent ran responses
+                                                :permissions '(("edit" "*" :ask)))
+                              "go" :durability (%dur journal "edited")))
+           (inv (first (agent-run-pending run))))
+      (setf (agent-invocation-arguments inv) "{\"path\":\"b.txt\"}")
+      (approve-invocation run inv)
+      (let ((replayed (run-ai-agent (%path-tool-agent ran responses
+                                                      :n (list 1)
+                                                      :permissions '(("edit" "*" :ask)
+                                                                     ("edit" "b*" :deny)))
+                                    "go" :durability (%dur journal "edited"))))
+        (ok (null (car ran)))
+        (ok (eq :denied (agent-invocation-status
+                         (first (agent-run-invocations replayed)))))))))
+
+;;; #103: the result of a deferred call is in the journal
+(deftest-parametrize durability-replays-a-completed-deferred-call
+    ((error-p) (nil) (t))
+  (with-agent-loop
+    (let* ((n (list 0))
+           (agent (make-ai-agent
+                   :name "x"
+                   :backend (make-mock-llm-backend
+                             :handler (%counting-handler
+                                       n (list (%tool-response "c1" "external")
+                                               (%text-response "done"))))
+                   :tools (list (make-function-tool :name "external"))))
+           (journal (task-protocol:make-in-memory-journal))
+           (run (run-ai-agent agent "go" :durability (%dur journal "ext"))))
+      (ok (eq :deferred (agent-run-finish-reason run)))
+      (complete-invocation run (first (agent-run-pending run)) "from outside"
+                           :error-p error-p)
+      (ok (eq :stop (agent-run-finish-reason (resume-ai-agent run))))
+      (ok (= 2 (car n)))
+      (let* ((replayed (run-ai-agent agent "go" :durability (%dur journal "ext")))
+             (inv (first (agent-run-invocations replayed))))
+        (ok (eq :stop (agent-run-finish-reason replayed)) "no second pause")
+        (ok (= 2 (car n)) "no model call")
+        (ok (equal "from outside" (agent-invocation-result inv)))
+        (ok (eq error-p (and (agent-invocation-error-p inv) t)))))))
+
 (deftest-parametrize durability-coerce
     ((kind)
      (:auto)
