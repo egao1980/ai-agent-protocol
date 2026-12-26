@@ -247,37 +247,49 @@
   (%push encoder (ag-ui-protocol:make-run-error-event
                   :message (princ-to-string payload))))
 
-(defun encode-agent-event (encoder kind payload)
-  "Map one agent on-event (KIND PAYLOAD) to zero or more AG-UI events.
-A KIND with no AG-UI counterpart (:retry, :compacted, :wrap-up, :permission,
-:subagent, :waiting, :inbox, :undelivered, or one the core adds later) encodes
-to nothing: the encoder is a run's :on-event, and an error there would break
-the run. Returns ENCODER."
-  (case kind
-    (:started
-     (%push encoder (ag-ui-protocol:make-run-started-event
-                     :thread-id (encoder-thread-id encoder)
-                     :run-id (encoder-run-id encoder))))
-    (:step
-     (%start-step encoder (format nil "step-~a" payload)))
-    (:part
-     (%encode-part encoder payload))
-    (:response
-     (%encode-response encoder))
-    (:invocation
-     (%encode-invocation encoder payload))
-    (:handoff
-     (let ((name (if (ai-agent-p payload)
-                     (ai-agent-name payload)
-                     (princ-to-string payload))))
-       (%start-step encoder name)
-       (%finish-step encoder)))
-    (:finished
-     (%encode-finished encoder payload))
-    (:error
-     (%encode-error encoder payload))
-    (otherwise nil))
-  encoder)
+(defgeneric encode-agent-event (encoder kind payload)
+  (:documentation "Map one agent on-event (KIND PAYLOAD) to zero or more AG-UI events. A KIND
+without a method has no AG-UI counterpart and encodes to nothing: the encoder is
+a run's :on-event, and an error there would fail the run. Returns ENCODER.")
+  (:method (encoder kind payload)
+    (declare (ignore encoder kind payload))
+    nil)
+  (:method :around (encoder kind payload)
+    (declare (ignore kind payload))
+    (call-next-method)
+    encoder))
+
+(defmethod encode-agent-event (encoder (kind (eql :started)) payload)
+  (declare (ignore payload))
+  (%push encoder (ag-ui-protocol:make-run-started-event
+                  :thread-id (encoder-thread-id encoder)
+                  :run-id (encoder-run-id encoder))))
+
+(defmethod encode-agent-event (encoder (kind (eql :step)) step)
+  (%start-step encoder (format nil "step-~a" step)))
+
+(defmethod encode-agent-event (encoder (kind (eql :part)) part)
+  (%encode-part encoder part))
+
+(defmethod encode-agent-event (encoder (kind (eql :response)) response)
+  (declare (ignore response))
+  (%encode-response encoder))
+
+(defmethod encode-agent-event (encoder (kind (eql :invocation)) invocation)
+  (%encode-invocation encoder invocation))
+
+(defmethod encode-agent-event (encoder (kind (eql :handoff)) specialist)
+  (%start-step encoder (if (ai-agent-p specialist)
+                           (ai-agent-name specialist)
+                           (princ-to-string specialist)))
+  (%finish-step encoder))
+
+(defmethod encode-agent-event (encoder (kind (eql :finished)) run)
+  (%encode-finished encoder run))
+
+;;; Not a kind of the core: RUN-AG-UI-AGENT reports a failed run with it.
+(defmethod encode-agent-event (encoder (kind (eql :error)) condition)
+  (%encode-error encoder condition))
 
 (defun %input-ids (input)
   (values (or (ag-ui-protocol:run-agent-input-thread-id input) "thread")

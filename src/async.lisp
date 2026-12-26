@@ -112,14 +112,16 @@ stop the loop under another await (#99)."
 
 (defgeneric observe-agent-run (run kind payload)
   (:documentation "Extension point for optional instrumentation of a run.
-%EMIT calls it for every run event (KIND PAYLOAD as ON-EVENT), and permission
-checks call it with :PERMISSION-DECISION for the initial decision on each
-invocation. The default method does nothing.")
+%EMIT calls it for every run event (KIND PAYLOAD as ON-EVENT; AGENT-EVENT-KINDS
+lists them), and permission checks call it with :PERMISSION-DECISION for the
+initial decision on each invocation. Specialize KIND with EQL. The default
+method does nothing.")
   (:method (run kind payload)
     (declare (ignore run kind payload))
     nil))
 
 (defun %emit (run kind payload)
+  (%check-event-kind kind)
   (observe-agent-run run kind payload)
   (when (and (eq kind :part) (agent-run-on-part run))
     (funcall (agent-run-on-part run) payload))

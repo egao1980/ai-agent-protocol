@@ -275,6 +275,9 @@
    #:durable-step-recorded
    #:durable-recorded-steps
    #:durable-state-version
-   #:agent-run-rich-output-count))
+   #:agent-run-rich-output-count
+   #:agent-event-kinds
+   #:agent-event-kind-payload
+   #:agent-event-kind-documentation))
 
 (in-package #:ai-agent-protocol)
