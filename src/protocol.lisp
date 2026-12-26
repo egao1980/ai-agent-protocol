@@ -80,6 +80,24 @@ TOOL-NEEDS-APPROVAL-P on the source).")
     (declare (ignore name arguments context))
     (function-tool-approval-required-p tool)))
 
+(defun %nested-agent-done (run ok err)
+  "RUN, an agent called as a tool, stopped: its text goes to OK. One that waits
+for an approval or an external result, or was canceled, has no answer: that is a
+TOOL-UNAVAILABLE for ERR (#100)."
+  (flet ((unavailable (control &rest args)
+           (funcall err (make-condition 'tool-unavailable
+                                        :message (apply #'format nil control args)))))
+    (let ((name (ai-agent-name (agent-run-agent run))))
+      (case (agent-run-finish-reason run)
+        ((:approval :deferred)
+         ;; Nobody can resume it: its background subagents would run on.
+         (%cancel-subagents run)
+         (unavailable "agent ~a stopped to wait for ~{~a~^, ~}, which cannot be ~
+                       approved or answered in a nested agent"
+                      name (mapcar #'agent-invocation-name (agent-run-pending run))))
+        (:canceled (unavailable "agent ~a was canceled" name))
+        (t (funcall ok (or (agent-run-text run) "")))))))
+
 (defgeneric invoke-tool-async (source name arguments &key context callback
                                error-callback)
   (:documentation "Async primitive. CALLBACK gets a string (or already-stringified
@@ -141,8 +159,7 @@ Sync handlers run off the event loop. An AI-AGENT source runs as a subagent.")
           (if (and (stringp arguments) (plusp (length arguments)))
               arguments
               (or arguments ""))
-          :callback (lambda (nested)
-                      (funcall ok (or (agent-run-text nested) "")))
+          :callback (lambda (nested) (%nested-agent-done nested ok err))
           :error-callback err))))))
 
 (defgeneric invoke-tool (source name arguments &key context)
@@ -156,13 +173,15 @@ Sync handlers run off the event loop. An AI-AGENT source runs as a subagent.")
 
 (defgeneric cancel-agent-run (handle)
   (:documentation "Cancel an in-flight RUN-AI-AGENT-ASYNC handle. Background
-subagents the run started are canceled too; a run waiting for them finishes
-as :canceled. A run waiting for a generate (0.19.0) or a retry backoff finishes
-as :canceled at once; the late parts and response of that generate are dropped.")
+subagents the run started and agents it is running as tools are canceled too; a
+run waiting for them finishes as :canceled. A run waiting for a generate (0.19.0)
+or a retry backoff finishes as :canceled at once; the late parts and response of
+that generate are dropped.")
   (:method ((handle agent-run-handle))
     (setf (agent-run-handle-canceled-p handle) t)
     (let ((run (agent-run-handle-run handle)))
       (when run
+        (%cancel-nested-agents run)
         (%cancel-subagents run)))
     handle)
   (:method ((run agent-run))
@@ -259,12 +278,17 @@ step NAME."
   "Journal an approval of INV (with the \"always\" RULES it added) under its
 hitl key. Every approval path calls this: APPROVE-INVOCATION and the APPROVE /
 APPROVE-ALWAYS restarts, so replay restores the decision instead of asking (or
-running the handler) again."
-  (%durable-record-step run "hitl"
-                        (list* :decision :approved
-                               (and rules
-                                    (list :rules (mapcar #'%rule-list rules))))
-                        :idempotency-key (%durable-hitl-key run inv)))
+running the handler) again. Arguments that are not the model's (edited before
+the approval) are recorded too: they are what was approved (#102)."
+  (let* ((arguments (agent-invocation-arguments inv))
+         (proposed (%agent-invocation-model-arguments inv))
+         (edited-p (and proposed (not (equalp arguments proposed)))))
+    (%durable-record-step run "hitl"
+                          (append (list :decision :approved)
+                                  (and rules
+                                       (list :rules (mapcar #'%rule-list rules)))
+                                  (and edited-p (list :arguments arguments)))
+                          :idempotency-key (%durable-hitl-key run inv))))
 
 (defun %journal-denial (run inv)
   "Journal the denial already set on INV (result, error-p) under its hitl key.
@@ -280,7 +304,9 @@ Called by DENY-INVOCATION and the DENY / DENY-ALL restarts."
 
 The decision may have come from APPROVE-INVOCATION / DENY-INVOCATION or from a
 restart (APPROVE, APPROVE-ALWAYS, DENY, DENY-ALL); either way the recorded
-decision is restored and AGENT-APPROVAL-REQUIRED is not signaled again.
+decision is restored and AGENT-APPROVAL-REQUIRED is not signaled again. An
+approval of edited arguments restores those, checked against the rules once
+more: the check INV had was on the model's arguments.
 
 \"Always\" rules are restored onto the run (AGENT-RUN-APPROVED-PERMISSIONS) but
 not re-saved to the PERMISSION-RULE-STORE: SAVE-PERMISSION-RULE ran when the
@@ -292,17 +318,29 @@ the product may have edited since (a rule the user revoked would come back)."
         (%durable-call-replayed run "hitl" (%call-keys run "hitl" inv))
       (when hit
         (if (eq (getf result :decision) :approved)
-            (progn
+            (let ((edited (getf result :arguments)))
               ;; An "always" reply: its rules decide later calls of the run.
               (%add-approved-permissions
                run (coerce-permission-rules (getf result :rules)))
-              (setf (agent-invocation-status inv) :approved))
+              (when edited
+                (setf (agent-invocation-arguments inv) edited))
+              (unless (and edited (%denied-on-approval-p run inv))
+                (setf (agent-invocation-status inv) :approved)))
             (setf (agent-invocation-status inv) :denied
                   (agent-invocation-result inv)
                   (or (getf result :reason) "denied")
                   (agent-invocation-error-p inv) (getf result :error-p)))
         (%emit run :invocation inv)
         t))))
+
+(defun %apply-journaled-completion (run inv)
+  "Give a :DEFERRED INV the result COMPLETE-INVOCATION journaled for it, so a
+replay does not ask for the external work again (#103)."
+  (when (eq (agent-invocation-status inv) :deferred)
+    (multiple-value-bind (hit plist)
+        (%durable-call-replayed run "tool" (%call-keys run "tool" inv))
+      (when hit
+        (%apply-tool-plist run inv plist)))))
 
 (defgeneric run-ai-agent-async (agent turns &key settings tools on-event
                                 on-part callback error-callback session
@@ -402,13 +440,19 @@ always gives a TOOL-PERMISSION-DENIED result. Each denial emits :PERMISSION
   run)
 
 (defun complete-invocation (run invocation result &key error-p)
-  "Attach an externally executed (deferred) result and mark :done."
+  "Attach an externally executed (deferred) result and mark :done. Journaled as
+the call's tool step, like the result of a tool the loop ran."
   (setf (agent-invocation-status invocation) :done
         (agent-invocation-result invocation)
         (if (stringp result) result (princ-to-string result))
         (agent-invocation-error-p invocation) error-p)
   (setf (agent-run-pending run)
         (remove invocation (agent-run-pending run)))
+  (%durable-record-step run "tool"
+                        (list :status :done
+                              :result (agent-invocation-result invocation)
+                              :error-p (and error-p t))
+                        :idempotency-key (%tool-step-key run invocation))
   (%emit run :invocation invocation)
   run)
 

@@ -153,7 +153,6 @@
                                     (setf seen (conversation-protocol:summary-memory-prompt mem))
                                     (%resp "SUM")))))
           (setf (conversation-protocol:summary-memory-backend mem) observer)))
-      (compact-agent-run run :instructions "Keep the file names.")
-      (event-protocol:run event-protocol:*event-backend* event-protocol:*event-loop*)
+      (%compact-now run :instructions "Keep the file names.")
       (ok (eq prompt seen) "while it summarizes, the memory's prompt is its own")
       (ok (eq prompt (conversation-protocol:summary-memory-prompt mem))))))

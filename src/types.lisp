@@ -183,6 +183,11 @@ NIL as unverified. Read-only: only the run records it (0.24.0, #80)."))
    (structured :initarg :structured :accessor agent-invocation-structured :initform nil)
    ;; 0.16.1 (#51): the output asked to end the run (cleared once it has)
    (end-run-p :initarg :end-run-p :accessor agent-invocation-end-run-p :initform nil)
+   ;; internal: ARGUMENTS as the model wrote them, set when the loop classifies
+   ;; the call (#102)
+   (model-arguments :accessor %agent-invocation-model-arguments :initform nil)
+   ;; internal: the AGENT-RUN-HANDLE of a nested agent, while it runs (#100)
+   (nested-handle :accessor %agent-invocation-nested-handle :initform nil)
    ;; 0.24.0 (#80): resources of the last permission decision; written only by
    ;; %DECIDE-PERMISSION (no initarg, no public writer)
    (permission-resources :initform nil
@@ -293,7 +298,13 @@ ends with CHAIN-RESPONSE, or NIL.")
                       :documentation "Step regenerated with raised max tokens for
 a truncated tool call (rule 4a), or NIL.")
    (manual-compactions :accessor %agent-run-manual-compactions :initform 0
-                       :documentation "COMPACT-AGENT-RUN calls (journal keys).")))
+                       :documentation "COMPACT-AGENT-RUN calls (journal keys).")
+   (step-limit :accessor %agent-run-step-limit :initform nil
+               :documentation "Step limit an AGENT-MAX-STEPS CONTINUE raised, for
+this run (until the next CONTINUE-AI-AGENT-ASYNC); NIL → the settings'.")
+   ;; internal, not journaled (src/async.lisp)
+   (drive :accessor %agent-run-drive :initform nil
+          :documentation "RUN-DRIVE of the current RUN / RESUME / CONTINUE call.")))
 
 (defstruct (run-journal-state (:conc-name run-journal-))
   "Inbox bookkeeping of a run whose journal carries run state."

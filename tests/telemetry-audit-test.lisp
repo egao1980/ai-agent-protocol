@@ -457,3 +457,89 @@
                    (%tel-span-attr
                     child-span
                     ai-agent-protocol/telemetry:+gen-ai-tool-call-id+)))))))
+
+;;; #105: a continued run is audited like the first one
+(defun %continued-run-spans (second-reply)
+  "Run an agent, then continue the run with a model answer SECOND-REPLY.
+→ (values INVOKE-AGENT-SPANS SECOND-RESULT), the spans in start order."
+  (with-agent-loop
+    (let* ((agent (make-ai-agent
+                   :name "chat" :session "conv-1"
+                   :backend (make-mock-llm-backend
+                             :handler (%scripted
+                                       (make-llm-response
+                                        :finish-reason :stop
+                                        :usage (make-llm-usage :input-tokens 10 :output-tokens 1)
+                                        :parts (list (make-llm-text-part :text "hi")))
+                                       second-reply
+                                       (%resp "done")))
+                   :permissions '(("wipe" "*" :deny))
+                   :tools (list (make-function-tool
+                                 :name "wipe"
+                                 :handler (lambda (args) (declare (ignore args)) "gone")))
+                   :settings (make-agent-settings :timeout 10)))
+           (run (run-ai-agent agent "hello"))
+           (first-spans (%invoke-agent-spans))
+           (result (handler-case (continue-ai-agent run "more")
+                     (error (c) c))))
+      (values (append first-spans
+                      (set-difference (%invoke-agent-spans) first-spans))
+              result))))
+
+(defun %invoke-agent-spans ()
+  (remove "invoke_agent"
+          (telemetry-protocol:recorded-spans telemetry-protocol:*telemetry-backend*)
+          :key #'telemetry-protocol:telemetry-span-name :test-not #'equal))
+
+(deftest a-continued-run-has-its-own-span-and-audit-events
+  (with-recording-agent-telemetry
+    (let* ((spans (%continued-run-spans
+                   (make-llm-response
+                    :finish-reason :tool-use
+                    :usage (make-llm-usage :input-tokens 20 :output-tokens 2)
+                    :parts (list (make-llm-tool-call-part :id "c1" :name "wipe"
+                                                          :arguments "{}")))))
+           (second (second spans)))
+      (ok (= 2 (length spans)))
+      (dolist (span spans)
+        (ok (equal "conv-1" (%tel-span-attr
+                             span telemetry-protocol:+gen-ai-conversation-id+)))
+        (ok (equal "stop" (%tel-span-attr
+                           span telemetry-protocol:+gen-ai-response-finish-reasons+))))
+      (ok (eql 10 (%tel-span-attr (first spans)
+                                  telemetry-protocol:+gen-ai-usage-input-tokens+)))
+      (when second
+        (ok (eql 20 (%tel-span-attr second
+                                    telemetry-protocol:+gen-ai-usage-input-tokens+)))
+        (ok (find "forbid" (%tel-events-named
+                            second ai-agent-protocol/telemetry:+permission-event+)
+                  :key (lambda (e)
+                         (%tel-event-attr e ai-agent-protocol/telemetry:+permission-effect+))
+                  :test #'equal))))))
+
+(deftest a-failed-continue-is-in-the-audit-trail
+  (with-recording-agent-telemetry
+    (multiple-value-bind (spans result)
+        (%continued-run-spans (lambda () (error 'llm-error :message "broken")))
+      (ok (typep result 'llm-error))
+      (ok (= 2 (length spans)))
+      (ok (eq :error (and (second spans)
+                          (telemetry-protocol:telemetry-span-status (second spans))))))))
+
+(deftest continuing-a-paused-run-leaves-its-span-open
+  (with-recording-agent-telemetry
+    (with-agent-loop
+      (let* ((agent (make-ai-agent
+                     :name "x"
+                     :backend (make-mock-llm-backend
+                               :handler (%scripted (%call "c1" "ask" "{}") (%resp "done")))
+                     :tools (list (make-function-tool
+                                   :name "ask" :approval-required-p t
+                                   :handler (lambda (args) (declare (ignore args)) "ok")))))
+             (run (run-ai-agent agent "go")))
+        (ok (signals (continue-ai-agent run "more") 'agent-error))
+        (approve-invocation run (first (agent-run-pending run)))
+        (resume-ai-agent run)
+        (let ((spans (%invoke-agent-spans)))
+          (ok (= 1 (length spans)))
+          (ok (eq :ok (telemetry-protocol:telemetry-span-status (first spans)))))))))

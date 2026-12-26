@@ -173,9 +173,10 @@ on the next loop turn (%CHECK-CANCELED: CONTINUE resumes at once)."
                    (when (eq (agent-run-waiter run) waiter)
                      (setf (agent-run-waiter run) nil))
                    (settle))))
-        (setf waiter (let ((wake (%in-context #'wake-on-loop)))
+        (setf waiter (let ((wake (%in-context (%on-run run #'wake-on-loop))))
                        (lambda () (event:wake-call eb el wake)))
-              timer (event:sleep* eb el delay :callback (%in-context #'fire))
+              timer (event:sleep* eb el delay
+                                  :callback (%in-context (%on-run run #'fire)))
               (agent-run-waiter run) waiter)
         timer))))
 
@@ -278,7 +279,7 @@ generate the same step again with raised max tokens."
                            (agent-run-generate-attempt run) 0)))
   (%do-generate run callback error-callback))
 
-(defun %truncated-invocation (run call)
+(defun %truncated-invocation (run call routes)
   "Rule 4b: CALL was cut off, so it is not classified or invoked. → an :ERROR
 invocation whose result tells the model why (or a handler's USE-VALUE text).
 %RECORD-TERMINAL-INVOCATIONS gives it its tool turn."
@@ -288,7 +289,7 @@ invocation whose result tells the model why (or a handler's USE-VALUE text).
                :id (llm-tool-call-part-id call) ; NIL → MAKE-AGENT-INVOCATION picks one
                :name name
                :arguments (or (llm-tool-call-part-arguments call) "")
-               :source (%find-source run name)))
+               :source (getf (%route run name routes) :source)))
          (text (restart-case
                    (progn
                      (signal 'agent-output-truncated

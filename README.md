@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.25.3**.
+Version **0.26.0**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -22,7 +22,7 @@ Primitive = callback + cancel token (http `send-async` shape). No Blackbird in t
 
 Context across hops (0.20.0): symbols in `*propagated-specials*` are captured where work is scheduled (onto the loop, a worker, a timer or waiter) and rebound where it runs. `*off-loop-specials*` still applies to worker thunks only.
 
-`ai-agent-protocol/telemetry` (0.3.1) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
+`ai-agent-protocol/telemetry` (0.3.2) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
 
 Each run creates one `invoke_agent` span. Model calls and tools appear as child spans in the same trace. Subagent and agent-as-tool runs start under `execute_tool`.
 
@@ -153,6 +153,16 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
 - **AG-UI input is untrusted** (0.23.3, #73). A client `system` or `developer` message becomes a user turn, so the agent's own instructions stay the first (system) turn. A resumed AG-UI stream starts with `RUN_STARTED` for the resume input's `runId`, and a resume `apply-resume` refuses ends in `RUN_ERROR` (#74).
 - **AG-UI encoder skips kinds it has no event for** (0.25.2, `/ag-ui` 0.3.2, #87). `encode-agent-event` encodes `:started` `:step` `:part` `:response` `:invocation` `:handoff` `:finished` `:error`; any other kind (`:retry`, `:compacted`, `:permission`, `:inbox`, `:waiting`, …) encodes to nothing. Before, it signalled from inside the run: a compaction during an AG-UI run left the run waiting until its timeout.
 - **No ironclad** (0.25.3, #95). Call ids come from secrets-protocol 0.4.0, which reads OS randomness without a backend; `crypto-backend-ironclad` is no longer a dependency.
+- **Run robustness** (0.26.0, `/ag-ui` 0.3.3, `/a2a` 0.1.1, `/telemetry` 0.3.2).
+  - An error from `:on-event`, `:on-part` or an `observe-agent-run` method fails the run at once; before, the run waited for its timeout (#91).
+  - A timed-out `run-ai-agent` / `resume-ai-agent` / `continue-ai-agent` cancels its run (#99). A failed resume or continue cancels the background subagents (#98).
+  - `continue-ai-agent` at the step limit raises the limit of that run only, not of the agent's settings (#97).
+  - A nested agent that pauses or is canceled is a `tool-unavailable` result for the parent; canceling a run cancels its nested agents (#100).
+  - Durable replay runs the arguments that were approved, checked against the rules again (#102), and keeps the results given to `complete-invocation` (#103).
+  - The A2A handler reports a paused run as `:input-required`, naming the calls it waits for, and a canceled one as `:canceled` (#101).
+  - A denial in an AG-UI resume is sent on the resumed stream (#104).
+  - `continue-ai-agent-async` is a generic function. With `/telemetry` each continuation is its own `invoke_agent` span with the same `gen_ai.conversation.id` (#105).
+  - The source of a tool call is looked up on a worker, so an MCP listing no longer blocks the event loop (#106).
 
 ```lisp
 (let ((store (make-in-memory-permission-rule-store)))

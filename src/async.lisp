@@ -50,6 +50,12 @@ caller's context (*PROPAGATED-SPECIALS*)."
     (event:wake-call eb el (%in-context fn))
     nil))
 
+(defun %guarded (on-error fn)
+  "FN, with an error in it handed to ON-ERROR: the event loop would drop it."
+  (lambda (&rest args)
+    (handler-case (apply fn args)
+      (error (e) (funcall on-error e)))))
+
 (defun %off-loop (thunk callback error-callback)
   "Run THUNK on a worker; deliver the value/error on the event loop. THUNK
 sees *PROPAGATED-SPECIALS* and *OFF-LOOP-SPECIALS* as here; the callbacks
@@ -64,28 +70,35 @@ see *PROPAGATED-SPECIALS* as here."
     nil))
 
 (defun %await (start-fn &key timeout)
-  "Drive the bound loop until START-FN's callback/error-callback fires."
+  "Drive the bound loop until START-FN's callback/error-callback fires. After
+TIMEOUT seconds signal AGENT-TIMEOUT; a run START-FN started (it returned the
+handle) is canceled then. Callbacks that come later do nothing: they must not
+stop the loop under another await (#99)."
   (multiple-value-bind (eb el) (%event-context)
     (let ((result nil)
           (err nil)
-          (done nil))
-      (funcall start-fn
-               (lambda (value)
-                 (setf result value done t)
-                 (event:stop eb el))
-               (lambda (c)
-                 (setf err c done t)
-                 (event:stop eb el)))
-      (when timeout
-        (event:sleep* eb el timeout
-                      :callback (lambda ()
-                                  (unless done
-                                    (setf err (make-condition
-                                               'agent-timeout
-                                               :message "agent await timed out")
-                                          done t)
-                                    (event:stop eb el)))))
-      (event:run eb el :stop-when-idle nil)
+          (done nil)
+          (timer nil))
+      (flet ((finish (value condition)
+               (unless done
+                 (setf result value err condition done t)
+                 (when timer (event:cancel eb timer))
+                 (event:stop eb el))))
+        (let ((started (funcall start-fn
+                                (lambda (value) (finish value nil))
+                                (lambda (c) (finish nil c)))))
+          (when (and timeout (not done))
+            (setf timer
+                  (event:sleep*
+                   eb el timeout
+                   :callback (lambda ()
+                               (setf timer nil)
+                               (finish nil (make-condition
+                                            'agent-timeout
+                                            :message "agent await timed out"))
+                               (when (agent-run-handle-p started)
+                                 (cancel-agent-run started)))))))
+        (event:run eb el :stop-when-idle nil))
       (when err (error err))
       result)))
 
@@ -104,3 +117,58 @@ invocation. The default method does nothing.")
     (funcall (agent-run-on-part run) payload))
   (when (agent-run-on-event run)
     (funcall (agent-run-on-event run) kind payload)))
+
+;;; --- driving a run ---
+;;; A RUN / RESUME / CONTINUE call drives its run over many loop callbacks. The
+;;; event loop drops what a callback signals, so each callback of the run goes
+;;; through %ON-RUN: an error in it (an :ON-EVENT function's, most often) fails
+;;; the run through its error callback, at once and whatever the hop (#91).
+
+(defstruct run-drive
+  "One RUN / RESUME / CONTINUE call. LIVE-P until its callback or error callback
+ran; FAIL is that error callback."
+  (live-p t)
+  fail)
+
+(defun %begin-drive (run callback error-callback)
+  "Start a RUN-DRIVE of RUN, which replaces any earlier one. → (values OK ERR):
+CALLBACK and ERROR-CALLBACK such that only the first call of either counts. A
+failure takes RUN's background subagents with it."
+  (let ((drive (make-run-drive))
+        (old (%agent-run-drive run)))
+    (when old
+      (setf (run-drive-live-p old) nil))
+    (flet ((settle ()
+             (when (run-drive-live-p drive)
+               (setf (run-drive-live-p drive) nil)
+               t)))
+      (let ((ok (lambda (value)
+                  (when (settle)
+                    (when callback (funcall callback value)))))
+            (err (lambda (condition)
+                   (when (settle)
+                     (setf (agent-run-waiter run) nil)
+                     (%cancel-nested-agents run)
+                     (%cancel-subagents run)
+                     (funcall (or error-callback #'error) condition)))))
+        (setf (run-drive-fail drive) err
+              (agent-run-waiter run) nil
+              (%agent-run-drive run) drive)
+        (values ok err)))))
+
+(defun %call-driving (drive thunk)
+  "Call THUNK; an error in it fails DRIVE's run. With no live DRIVE to fail (the
+error came from the caller's own callback) it is signalled on."
+  (handler-case (funcall thunk)
+    (error (e)
+      (if (and drive (run-drive-live-p drive))
+          (funcall (run-drive-fail drive) e)
+          (error e)))))
+
+(defun %on-run (run fn &key always)
+  "FN as a loop callback of RUN's current drive: an error in it fails the run.
+Dropped once that drive has ended, unless ALWAYS."
+  (let ((drive (%agent-run-drive run)))
+    (lambda (&rest args)
+      (when (or always (null drive) (run-drive-live-p drive))
+        (%call-driving drive (lambda () (apply fn args)))))))
