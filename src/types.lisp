@@ -293,7 +293,10 @@ ends with CHAIN-RESPONSE, or NIL.")
                       :documentation "Step regenerated with raised max tokens for
 a truncated tool call (rule 4a), or NIL.")
    (manual-compactions :accessor %agent-run-manual-compactions :initform 0
-                       :documentation "COMPACT-AGENT-RUN calls (journal keys).")))
+                       :documentation "COMPACT-AGENT-RUN calls (journal keys).")
+   ;; internal, not journaled (src/async.lisp)
+   (drive :accessor %agent-run-drive :initform nil
+          :documentation "RUN-DRIVE of the current RUN / RESUME / CONTINUE call.")))
 
 (defstruct (run-journal-state (:conc-name run-journal-))
   "Inbox bookkeeping of a run whose journal carries run state."

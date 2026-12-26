@@ -135,9 +135,9 @@ run until a report arrives, :cancel cancels them, :detach leaves them."
            (continue-run))
           ((and live (eq policy :wait))
            (multiple-value-bind (eb el) (%event-context)
-             (setf (agent-run-waiter run)
-                   (lambda ()
-                     (event:wake-call eb el (%in-context #'continue-run)))))
+             (let ((resume (%in-context (%on-run run #'continue-run))))
+               (setf (agent-run-waiter run)
+                     (lambda () (event:wake-call eb el resume)))))
            (%emit run :waiting live))
           (t
            (when (and live (eq policy :cancel))
@@ -163,6 +163,17 @@ finishes as :canceled when its own handle is canceled."
       (funcall waiter)))
   run)
 
+(defun %report-subagent (task event status)
+  "Emit EVENT on TASK's parent and post TASK's result to its inbox. This runs in
+a callback of the child; an error of the parent's observers fails the parent."
+  (let ((parent (subagent-task-parent task)))
+    (%call-driving
+     (%agent-run-drive parent)
+     (lambda ()
+       (%emit parent :subagent event)
+       (%post parent (%subagent-report-turn task (subagent-task-result task) status)
+              :task task)))))
+
 (defun %subagent-done (task child)
   (let ((parent (subagent-task-parent task))
         (reason (agent-run-finish-reason child)))
@@ -178,21 +189,15 @@ finishes as :canceled when its own handle is canceled."
                      (format nil "Paused waiting for approval of ~{~a~^, ~}."
                              (mapcar #'agent-invocation-name (agent-run-pending child)))
                      (or (agent-run-text child) "")))
-           (%emit parent :subagent (list :event :reported :task task))
-           (%post parent (%subagent-report-turn
-                          task (subagent-task-result task)
-                          (and paused :paused))
-                  :task task)))))))
+           (%report-subagent task (list :event :reported :task task)
+                             (and paused :paused))))))))
 
 (defun %subagent-failed (task condition)
-  (let ((parent (subagent-task-parent task)))
-    (unless (eq (subagent-task-status task) :canceled)
-      (setf (subagent-task-status task) :failed
-            (subagent-task-result task) (princ-to-string condition))
-      (%emit parent :subagent (list :event :failed :task task :condition condition))
-      (%post parent (%subagent-report-turn
-                     task (subagent-task-result task) :failed)
-             :task task))))
+  (unless (eq (subagent-task-status task) :canceled)
+    (setf (subagent-task-status task) :failed
+          (subagent-task-result task) (princ-to-string condition))
+    (%report-subagent task (list :event :failed :task task :condition condition)
+                      :failed)))
 
 ;;; --- starting and continuing --------------------------------------------------
 
@@ -248,9 +253,8 @@ is cleared, and so is any assistant turn it left in flight (#29)."
         (agent-run-turns run)
         (append (agent-run-turns run)
                 (list (if (stringp message) (user-turn message) message))))
-  (let ((ok (or callback (lambda (v) (declare (ignore v)))))
-        (err (or error-callback #'error)))
-    (%call-on-loop (lambda () (%tick-run run ok err)))
+  (multiple-value-bind (ok err) (%begin-drive run callback error-callback)
+    (%call-on-loop (%on-run run (lambda () (%tick-run run ok err))))
     (agent-run-handle run)))
 
 (defun continue-ai-agent (run message)

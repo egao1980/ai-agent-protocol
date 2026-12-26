@@ -1,0 +1,144 @@
+(in-package #:ai-agent-protocol/tests)
+
+;;; 2026-12-25 review: how a run ends when something in it fails (#91, #97-#100).
+
+;;; --- #91: an error from :on-event fails the run, whatever the emit site ---
+
+(defun %boom-agent (scenario)
+  "→ (values AGENT TURNS) of a run that emits the events of SCENARIO."
+  (flet ((agent (backend &rest args &key extra (max-steps 20) &allow-other-keys)
+           (apply #'make-ai-agent
+                  :name "x" :backend backend
+                  :settings (make-agent-settings :timeout 10 :max-steps max-steps :extra extra)
+                  :allow-other-keys t args))
+         (scripted (&rest responses)
+           (make-mock-llm-backend :handler (apply #'%scripted responses)))
+         (tool ()
+           (make-function-tool :name "t" :handler (lambda (args) (declare (ignore args)) "ok"))))
+    (ecase scenario
+      (:plain (values (agent (scripted (%resp "hi"))) "hi"))
+      (:tool (values (agent (scripted (%call "c1" "t" "{}") (%resp "done"))
+                            :tools (list (tool)))
+                     "hi"))
+      (:overflow
+       (values (agent (make-mock-llm-backend
+                       :handler (lambda (b turns &key &allow-other-keys)
+                                  (declare (ignore b))
+                                  (if (find-if #'conversation-protocol:summary-turn-p turns)
+                                      (%resp "fits now")
+                                      (error 'llm-context-overflow :status 400 :message "too long"))))
+                      :extra (list :compaction (conversation-protocol:make-summary-memory
+                                                :backend (%summarizer) :tail-tokens 1)))
+               (%history)))
+      (:transient
+       (values (agent (scripted (lambda () (error 'llm-overloaded :status 529)) (%resp "late"))
+                      :extra (list :retry-policy (make-retry-policy :base-delay 1 :max-delay 1)))
+               "hi"))
+      (:max-steps
+       (values (agent (scripted (%call "c1" "t" "{}") (%resp "summary"))
+                      :max-steps 1 :tools (list (tool)))
+               "hi"))
+      (:handoff
+       (values (agent (scripted (%call "c1" "other" "{}"))
+                      :handoffs (list (make-ai-agent :name "other" :backend (scripted (%resp "mine")))))
+               "hi"))
+      (:subagent
+       (values (agent (%parent-backend #'%one-spawn-plan)
+                      :tools (list (make-subagent-tool
+                                    (list (make-ai-agent :name "helper" :backend (%slow-echo 0.1))))))
+               "go")))))
+
+(defun %run-with-boom (scenario boom-p &key (via :on-event))
+  "Run SCENARIO with an observer that signals \"boom\" when BOOM-P holds for an
+event. → (values RESULT-OR-CONDITION SECONDS SIGNALLED-P)."
+  (let* ((start (get-internal-real-time))
+         (signalled nil)
+         (observer (lambda (kind payload)
+                     (when (funcall boom-p kind payload)
+                       (setf signalled t)
+                       (error "boom"))))
+         (result (with-agent-loop
+                   (multiple-value-bind (agent turns) (%boom-agent scenario)
+                     (handler-case
+                         (if (eq via :on-part)
+                             (run-ai-agent agent turns
+                                           :on-part (lambda (part) (funcall observer :part part)))
+                             (run-ai-agent agent turns :on-event observer))
+                       (error (c) c))))))
+    (values result
+            (/ (- (get-internal-real-time) start) internal-time-units-per-second)
+            signalled)))
+
+(defun %status-is (status)
+  (lambda (kind payload)
+    (and (eq kind :invocation) (eq status (agent-invocation-status payload)))))
+
+(defun %kind-is (wanted)
+  (lambda (kind payload)
+    (declare (ignore payload))
+    (eq kind wanted)))
+
+(defun %subagent-event-is (event)
+  (lambda (kind payload)
+    (and (eq kind :subagent) (eq event (getf payload :event)))))
+
+(deftest-parametrize on-event-error-fails-the-run-at-once
+    ((scenario boom-p)
+     (:plain (%kind-is :started))
+     (:plain (%kind-is :step))
+     (:plain (%kind-is :part))
+     (:plain (%kind-is :response))
+     (:plain (%kind-is :finished))
+     (:tool (%status-is :approved))
+     (:tool (%status-is :running))
+     (:tool (%status-is :done))
+     (:overflow (%kind-is :retry))
+     (:overflow (%kind-is :compacted))
+     (:transient (%kind-is :retry))
+     (:max-steps (%kind-is :wrap-up))
+     (:handoff (%kind-is :handoff))
+     (:subagent (%subagent-event-is :started))
+     (:subagent (%subagent-event-is :reported))
+     (:subagent (%kind-is :waiting)))
+  (multiple-value-bind (result seconds signalled) (%run-with-boom scenario boom-p)
+    (ok signalled "the scenario emits the event")
+    (ok (and (typep result 'error) (string= "boom" (princ-to-string result)))
+        "the run fails with the observer's own condition")
+    (ok (< seconds 5) "without waiting for the timeout")))
+
+(deftest on-part-error-fails-the-run-at-once
+  (multiple-value-bind (result seconds signalled)
+      (%run-with-boom :plain (%kind-is :part) :via :on-part)
+    (ok signalled)
+    (ok (string= "boom" (princ-to-string result)))
+    (ok (< seconds 5))))
+
+(deftest a-failed-run-does-not-go-on
+  (testing "the retry parked before the :retry event is dropped with the run"
+    (with-agent-loop
+      (let* ((calls 0)
+             (failures '())
+             (finished nil)
+             (agent (make-ai-agent
+                     :name "x"
+                     :backend (make-mock-llm-backend
+                               :handler (lambda (b turns &key &allow-other-keys)
+                                          (declare (ignore b turns))
+                                          (if (= 1 (incf calls))
+                                              (error 'llm-overloaded :status 529)
+                                              (%resp "late"))))
+                     :settings (make-agent-settings
+                                :timeout 10
+                                :extra (list :retry-policy (make-retry-policy :base-delay 0.1
+                                                                              :max-delay 0.1))))))
+        (run-ai-agent-async agent "hi"
+                            :on-event (lambda (kind payload)
+                                        (declare (ignore payload))
+                                        (when (eq kind :retry) (error "boom")))
+                            :callback (lambda (run) (setf finished run))
+                            :error-callback (lambda (c) (push c failures)))
+        ;; A second run keeps the loop going well past the retry delay.
+        (run-ai-agent (make-ai-agent :name "y" :backend (%slow-echo 0.6)) "wait")
+        (ok (= 1 (length failures)))
+        (ok (null finished))
+        (ok (= 1 calls) "no generate after the failure")))))
