@@ -1094,11 +1094,7 @@ USE-VALUE to a handler bound around the loop.)"
     (%init-run-instructions run)
     (%init-journal-state run)
     (multiple-value-bind (ok err)
-        (%begin-drive run callback
-                      (lambda (c)
-                        ;; A failed run takes its background subagents with it.
-                        (%cancel-subagents run)
-                        (funcall (or error-callback #'error) c)))
+        (%begin-drive run callback error-callback)
       (%call-driving (%agent-run-drive run) (lambda () (%emit run :started run)))
       (%call-on-loop (%on-run run (lambda () (%tick-run run ok err)))))
     handle))

@@ -142,3 +142,43 @@ event. → (values RESULT-OR-CONDITION SECONDS SIGNALLED-P)."
         (ok (= 1 (length failures)))
         (ok (null finished))
         (ok (= 1 calls) "no generate after the failure")))))
+
+;;; --- #98: a failed resume or continue takes the background subagents along ---
+
+(defun %status-after-a-late-failure (second-reply reenter)
+  "A parent starts a slow subagent, then its model gives SECOND-REPLY; REENTER
+(a function of the run) drives it again and that generate fails. → the
+subagent's status then."
+  (with-agent-loop
+    (let* ((agent (make-ai-agent
+                   :name "lead"
+                   :backend (make-mock-llm-backend
+                             :handler (%scripted
+                                       (%call "c1" "subagent" (%spawn-args "helper" "dig"))
+                                       second-reply
+                                       (lambda () (error 'llm-error :message "broken"))))
+                   :tools (list (make-subagent-tool
+                                 (list (make-ai-agent :name "helper" :backend (%slow-echo 1))))
+                                (make-function-tool :name "ask" :approval-required-p t
+                                                    :handler (lambda (args)
+                                                               (declare (ignore args)) "ok")))
+                   :settings (make-agent-settings
+                              :timeout 10 :extra (list :subagents-on-finish :detach))))
+           (run (run-ai-agent agent "go"))
+           (failed (handler-case (progn (funcall reenter run) nil)
+                     (error () t))))
+      (and failed (subagent-task-status (find-subagent-task run "sub-1"))))))
+
+(deftest a-failed-resume-cancels-the-subagents
+  (ok (eq :canceled
+          (%status-after-a-late-failure
+           (%call "c2" "ask" "{}")
+           (lambda (run)
+             (approve-invocation run (first (agent-run-pending run)))
+             (resume-ai-agent run))))))
+
+(deftest a-failed-continue-cancels-the-subagents
+  (ok (eq :canceled
+          (%status-after-a-late-failure
+           (%resp "started it")
+           (lambda (run) (continue-ai-agent run "more"))))))

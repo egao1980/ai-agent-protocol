@@ -125,7 +125,8 @@ ran; FAIL is that error callback."
 
 (defun %begin-drive (run callback error-callback)
   "Start a RUN-DRIVE of RUN, which replaces any earlier one. → (values OK ERR):
-CALLBACK and ERROR-CALLBACK such that only the first call of either counts."
+CALLBACK and ERROR-CALLBACK such that only the first call of either counts. A
+failure takes RUN's background subagents with it."
   (let ((drive (make-run-drive))
         (old (%agent-run-drive run)))
     (when old
@@ -140,6 +141,7 @@ CALLBACK and ERROR-CALLBACK such that only the first call of either counts."
             (err (lambda (condition)
                    (when (settle)
                      (setf (agent-run-waiter run) nil)
+                     (%cancel-subagents run)
                      (funcall (or error-callback #'error) condition)))))
         (setf (run-drive-fail drive) err
               (agent-run-waiter run) nil
