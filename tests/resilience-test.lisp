@@ -303,9 +303,7 @@ designator (a function) is called instead (it signals). Records LLM settings."
                                  :settings (make-agent-settings :timeout 20 :extra (list :compaction mem))))
            (run (run-ai-agent agent (%history) :on-event (%events-into events)))
            (did :unset))
-      (compact-agent-run run :instructions "Keep the file names."
-                             :callback (lambda (v) (setf did v)))
-      (event-protocol:run event-protocol:*event-backend* event-protocol:*event-loop*)
+      (setf did (%compact-now run :instructions "Keep the file names."))
       (ok (eq t did))
       (ok (find-if #'conversation-protocol:summary-turn-p (agent-run-turns run)))
       (ok (search "Keep the file names." (or (first prompts) "")))
