@@ -298,7 +298,7 @@ idle child. → :QUEUED or :CONTINUED."
 
 ;;; --- the tool -----------------------------------------------------------------
 
-(defclass subagent-tool (llm-tool)
+(defclass subagent-tool (typed-tool)
   ((agents :initarg :agents :accessor subagent-tool-agents :initform nil
            :documentation "AI-AGENTs the model may start, by name."))
   (:documentation "Tool that starts or continues background subagents."))
@@ -306,133 +306,78 @@ idle child. → :QUEUED or :CONTINUED."
 (defun subagent-tool-p (x)
   (typep x 'subagent-tool))
 
-(defun %json-object (&rest kvs)
-  (let ((h (make-hash-table :test #'equal)))
-    (loop for (k v) on kvs by #'cddr do (setf (gethash k h) v))
-    h))
-
 (defparameter +subagent-tool-description+
   "Start a subagent in the background. It returns an id at once and the subagent works while you continue. Do not poll and do not wait for it: when it finishes, its result arrives in your inbox as a <subagent id=\"...\" name=\"...\"> message. To send a follow-up to a subagent, call this tool again with its id and a prompt."
   "Lead of the SUBAGENT-TOOL description; the agents it may start follow.")
 
-(defun make-subagent-tool (agents &key (name "subagent") description)
+(defun %subagent-tool-description (agents)
+  (dolist (a agents) (check-type a ai-agent))
+  (format nil "~a~%~%Agents:~%~:{- ~a: ~a~%~}" +subagent-tool-description+
+          (mapcar (lambda (a) (list (ai-agent-name a) (or (ai-agent-instructions a) "")))
+                  agents)))
+
+(defun %continue-subagent-call (run id prompt)
+  "The tool result of a message for the subagent ID of RUN."
+  (let ((task (find-subagent-task run id)))
+    (unless task
+      (error 'tool-input-error
+             :message (format nil "no subagent with id ~s~@[; known ids: ~{~a~^, ~}~]"
+                              id (mapcar #'subagent-task-id (agent-run-subagents run)))))
+    (format nil "~:[Queued the message for~;Continued~] subagent ~a (~a). Do not poll; its reply arrives in your inbox."
+            (eq :continued (continue-subagent task prompt))
+            id (subagent-task-name task))))
+
+(defun %start-subagent-call (run agent prompt)
+  "The tool result of starting AGENT for RUN."
+  (let ((task (start-subagent run agent prompt)))
+    (format nil "Started subagent ~a with id ~a. Do not poll or wait; its result arrives in your inbox."
+            (subagent-task-name task) (subagent-task-id task))))
+
+(defun %arguments-or-nil (arguments)
+  "The decoded tool ARGUMENTS, or NIL when they are no JSON object."
+  (handler-case (decode-tool-arguments arguments)
+    (tool-failure () nil)))
+
+(define-tool (make-subagent-tool agents &key (name "subagent") description)
+    (:name name
+     :description (or description (%subagent-tool-description agents))
+     :class 'subagent-tool
+     :agents (copy-list agents)
+     :context context
+     :on-loop t)
+    ((agent string :optional t :enum (mapcar #'ai-agent-name agents)
+                   :description "Agent to start (omit when continuing by id).")
+     (prompt string :min-length 1
+                    :description "Task for a new subagent, or the follow-up message.")
+     (id string :optional t :description "Id of an earlier subagent to continue."))
   "Tool that lets the model start AGENTS (a list of AI-AGENTs) in the
 background. Arguments: {\"agent\": name, \"prompt\": text} to start one,
 {\"id\": id, \"prompt\": text} to continue one."
-  (let ((agents (copy-list agents)))
-    (dolist (a agents) (check-type a ai-agent))
-    (make-instance
-     'subagent-tool
-     :name name
-     :agents agents
-     :description
-     (or description
-         (format nil "~a~%~%Agents:~%~:{- ~a: ~a~%~}" +subagent-tool-description+
-                 (mapcar (lambda (a)
-                           (list (ai-agent-name a)
-                                 (or (ai-agent-instructions a) "")))
-                         agents)))
-     :parameters
-     (%json-object
-      "type" "object"
-      "properties"
-      (%json-object
-       "agent" (%json-object "type" "string"
-                             "enum" (coerce (mapcar #'ai-agent-name agents) 'vector)
-                             "description" "Agent to start (omit when continuing by id).")
-       "prompt" (%json-object "type" "string"
-                              "description" "Task for a new subagent, or the follow-up message.")
-       "id" (%json-object "type" "string"
-                          "description" "Id of an earlier subagent to continue."))
-      "required" (vector "prompt")))))
+  (let ((run (%context-get context :run))
+        (id (and (plusp (length id)) id)))
+    (unless run
+      (error 'tool-unavailable :message "subagents need a running parent run"))
+    (cond
+      (id (%continue-subagent-call run id prompt))
+      (agent (%start-subagent-call run (find agent agents :key #'ai-agent-name :test #'equal)
+                                   prompt))
+      (t (error 'tool-input-error
+                :message (format nil "\"agent\" or \"id\" is required; agents: ~{~a~^, ~}"
+                                 (mapcar #'ai-agent-name agents)))))))
 
 (defun %arg (args key)
   (let ((v (gethash key args)))
     (and (stringp v) (plusp (length v)) v)))
-
-(defun %subagent-arguments (arguments)
-  "→ hash-table of the tool ARGUMENTS (JSON text or a table). Signals
-TOOL-INPUT-ERROR on anything else; TOOL-UNAVAILABLE without a JSON backend."
-  (cond
-    ((hash-table-p arguments) arguments)
-    ((not (stringp arguments))
-     (error 'tool-input-error :message "arguments must be a JSON object"))
-    ((null json-protocol:*json-backend*)
-     (error 'tool-unavailable
-            :message "no json-protocol backend is loaded to read the arguments"))
-    (t
-     (let ((parsed (try-parse-json-output arguments)))
-       (unless (hash-table-p parsed)
-         (error 'tool-input-error
-                :message "arguments must be a JSON object with \"prompt\" and \"agent\" or \"id\""))
-       parsed))))
-
-(defun %subagent-call (tool run arguments)
-  "Start or continue a subagent for RUN; → the tool result text."
-  (unless run
-    (error 'tool-unavailable :message "subagents need a running parent run"))
-  (let* ((args (%subagent-arguments arguments))
-         (prompt (%arg args "prompt"))
-         (id (%arg args "id"))
-         (name (%arg args "agent")))
-    (unless prompt
-      (error 'tool-input-error :message "\"prompt\" is required"))
-    (cond
-      (id
-       (let ((task (find-subagent-task run id)))
-         (unless task
-           (error 'tool-input-error
-                  :message (format nil "no subagent with id ~s~@[; known ids: ~{~a~^, ~}~]"
-                                   id (mapcar #'subagent-task-id
-                                              (agent-run-subagents run)))))
-         (format nil "~:[Queued the message for~;Continued~] subagent ~a (~a). Do not poll; its reply arrives in your inbox."
-                 (eq :continued (continue-subagent task prompt))
-                 id (subagent-task-name task))))
-      (t
-       (let ((agent (find name (subagent-tool-agents tool)
-                          :key #'ai-agent-name :test #'equal)))
-         (unless agent
-           (error 'tool-input-error
-                  :message (format nil "unknown agent ~s; choose one of: ~{~a~^, ~}"
-                                   name (mapcar #'ai-agent-name
-                                                (subagent-tool-agents tool)))))
-         (let ((task (start-subagent run agent prompt)))
-           (format nil "Started subagent ~a with id ~a. Do not poll or wait; its result arrives in your inbox."
-                   (subagent-task-name task) (subagent-task-id task))))))))
-
-(defmethod tool-executable-p ((tool subagent-tool) name &key context)
-  (declare (ignore context))
-  (equal name (llm-tool-name tool)))
 
 (defmethod tool-permission-resources ((tool subagent-tool) name arguments
                                       &key context)
   "The agent name a start names, or the agent of the task a continue names,
 so rules like (\"subagent\" \"reviewer\" :deny) pick which agents may run."
   (declare (ignore name))
-  (let* ((args (and (stringp arguments)
-                    (let ((parsed (try-parse-json-output arguments)))
-                      (and (hash-table-p parsed) parsed))))
-         (args (if (hash-table-p arguments) arguments args))
+  (let* ((args (%arguments-or-nil arguments))
          (run (%context-get context :run))
          (task (and args run (%arg args "id")
                     (find-subagent-task run (%arg args "id")))))
     (list (or (and task (subagent-task-name task))
               (and args (%arg args "agent"))
               "*"))))
-
-(defmethod invoke-tool-async ((tool subagent-tool) name arguments
-                              &key context callback error-callback)
-  (let ((ok (or callback (lambda (v) (declare (ignore v)))))
-        (err (or error-callback #'error)))
-    (if (not (equal name (llm-tool-name tool)))
-        (%call-on-loop
-         (lambda ()
-           (funcall err (make-condition 'agent-unknown-tool :name name))))
-        (let ((text (handler-case (%subagent-call tool (%context-get context :run)
-                                                  arguments)
-                      (tool-failure (c)
-                        (%call-on-loop (lambda () (funcall err c)))
-                        nil))))
-          (when text
-            (%call-on-loop (lambda () (funcall ok text))))))
-    nil))

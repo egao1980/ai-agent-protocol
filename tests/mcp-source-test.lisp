@@ -162,7 +162,7 @@
     (let ((src (ai-agent-protocol/mcp:make-mcp-tool-source client)))
       (ok (equal "hi" (%invoke src "echo" "{\"msg\":\"hi\"}")))
       (ok (equal "" (%invoke src "echo" "")))
-      (ok (typep (nth-value 1 (%invoke src "echo" "[1,2]")) 'agent-error)))))
+      (ok (typep (nth-value 1 (%invoke src "echo" "[1,2]")) 'tool-input-error)))))
 
 (deftest mcp-source-image-result
   (with-fixtures ((client fake-mcp-client))

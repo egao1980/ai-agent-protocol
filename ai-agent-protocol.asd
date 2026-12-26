@@ -6,7 +6,7 @@
   :depends-on ((:version "llm-protocol" "0.11.1") "event-protocol" "bordeaux-threads"
                (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
                ;; 0.21.0: call ids (UUIDv7), escaped prompt-tag attributes
-               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") "json-protocol" (:version "log-protocol" "0.2.0"))
+               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") "json-protocol" (:version "log-protocol" "0.2.0") (:version "schema-protocol" "0.8.0") (:version "schema-protocol-json" "0.7.0"))
   :properties (:cl-repo
                (:ci (:with ("ai-agent-protocol/mcp"
                             "ai-agent-protocol/policy"
@@ -23,6 +23,7 @@
                (:file "events")
                (:file "async")
                (:file "protocol")
+               (:file "tools")
                ;; 0.15.0 (#37)
                (:file "toolsets")
                ;; 0.17.0 (H3e-2b; after 0.16.0, #39)
@@ -181,7 +182,8 @@
                ;; 2026-12-25 review (#91, #97-#106)
                (:file "run-failure-test")
                (:file "logging-test")
-               (:file "event-kinds-test"))
+               (:file "event-kinds-test")
+               (:file "tools-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

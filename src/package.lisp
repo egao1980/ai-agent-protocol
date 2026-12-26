@@ -278,6 +278,11 @@
    #:agent-run-rich-output-count
    #:agent-event-kinds
    #:agent-event-kind-payload
-   #:agent-event-kind-documentation))
+   #:agent-event-kind-documentation
+   #:define-tool
+   #:typed-tool
+   #:decode-tool-arguments
+   #:sync-tool-source
+   #:call-tool))
 
 (in-package #:ai-agent-protocol)

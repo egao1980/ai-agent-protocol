@@ -55,7 +55,7 @@ The run's events are recorded on its `invoke_agent` span, and permission decisio
 ;; ⇒ "echo: hi"
 ```
 
-CL tools: `function-tool` / `define-agent-tool`. Nested agent in `:tools` = one peer tool. `:handoffs` = specialist replaces `agent-run-agent` and continues the same turns. Other calls of the handoff's step are not run: each gets an error result saying the handoff took over (0.23.3, #71). `defagent` → `defclass` + `:default-initargs`.
+CL tools: `define-tool` (typed parameters, below), or `function-tool` / `define-agent-tool` with a schema and argument reading of your own. Nested agent in `:tools` = one peer tool. `:handoffs` = specialist replaces `agent-run-agent` and continues the same turns. Other calls of the handoff's step are not run: each gets an error result saying the handoff took over (0.23.3, #71). `defagent` → `defclass` + `:default-initargs`.
 
 Optional [`conversation-protocol`](https://github.com/egao1980/conversation-protocol) `:memory` — `prepare-agent-turns` recalls, terminal finish remembers (`:replace t`). Session is `:session` on the agent or `run-ai-agent`. Approval / deferred pauses do not persist.
 
@@ -116,6 +116,31 @@ Settings `:extra` keys (plist) steer the loop; all are optional.
                                                     :backend backend :tail-tokens 15000)
                                        :retry-policy (stack-llm:make-retry-policy :max-attempts 6))))
 ```
+
+### Tools with typed parameters
+
+`define-tool` (0.28.0, #89) defines a function that returns a tool. The JSON Schema the model sees and the checked variables of the body come from the same parameter list.
+
+```lisp
+(stack-ai-agent:define-tool search-notes (:description "Search the notes.")
+    ((query string :min-length 1 :description "Words to look for.")
+     (max-results integer :minimum 1 :maximum 20 :default 5)
+     (order (member :newest :oldest) :optional t))
+  (find-notes query :limit max-results :order order))
+
+(stack-ai-agent:make-ai-agent :name "notes" :tools (list (search-notes)))
+```
+
+- **Parameters** are [schema-protocol](https://github.com/egao1980/schema-protocol) slot forms `(name type . options)`. The model sees `max_results`. Without `:optional` or `:default` a parameter is required. One that was not given is `NIL`; `null` for one that is not required counts as not given. Members the schema does not name are ignored.
+- **Bounds** go in `:minimum` / `:maximum`: they reach the schema and the check.
+- **Choices known at run time:** `:enum form`, evaluated when the tool is made.
+- **Wrong arguments** signal `tool-input-error`, which the model reads as "fix the arguments". The restart `use-value` takes other arguments, which are checked too.
+- **A tool of a source:** `(define-tool (read-tool root) (:name "read") (…) …)` defines `(read-tool root)`; the body sees `root`.
+- **Options:** `:name`, `:description`, `:context var` (the run context), `:on-loop t` (the body runs on the event loop's thread, so it must not block), `:class` (a subclass of `typed-tool`). Any other option is an initarg of the class: `:approval-required-p`, `:permission-resources`.
+
+`decode-tool-arguments` reads the arguments of a call for tools written without `define-tool`: a hash table as is, `NIL` or blank text as an empty table, the text of a JSON object. Anything else is a `tool-input-error`. The tool search and `/mcp` use it too; they signaled `agent-error` before 0.28.0.
+
+A tool source with synchronous tools inherits `sync-tool-source` and specializes `call-tool (source name arguments &key context)`. It runs on a worker thread. Its value goes back as the result, and an error goes to the error callback.
 
 ### Permissions: rules, last match wins
 

@@ -98,6 +98,13 @@ TOOL-UNAVAILABLE for ERR (#100)."
         (:canceled (unavailable "agent ~a was canceled" name))
         (t (funcall ok (or (agent-run-text run) "")))))))
 
+(defun %tool-output (value)
+  "A handler's VALUE as INVOKE-TOOL-ASYNC reports it."
+  ;; AGENT-TOOL-OUTPUT is in toolsets.lisp.
+  (if (or (stringp value) (typep value 'agent-tool-output))
+      value
+      (princ-to-string value)))
+
 (defgeneric invoke-tool-async (source name arguments &key context callback
                                error-callback)
   (:documentation "Async primitive. CALLBACK gets a string (or already-stringified
@@ -137,11 +144,7 @@ Sync handlers run off the event loop. An AI-AGENT source runs as a subagent.")
         (t
          (%off-loop
           (lambda ()
-            (let ((out (funcall fn arguments)))
-              ;; An AGENT-TOOL-OUTPUT (toolsets.lisp, 0.15.0) passes through.
-              (if (or (stringp out) (typep out 'agent-tool-output))
-                  out
-                  (princ-to-string out))))
+            (%tool-output (funcall fn arguments)))
           ok err)))))
   (:method ((child ai-agent) name arguments &key context callback error-callback)
     (declare (ignore context))

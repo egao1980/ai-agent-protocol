@@ -115,12 +115,13 @@
                                        :search-tool-name search-tool-name :max-results max-results
                                        :on-load on-load))
 
-(defun %deferred-json (&rest kvs)
-  "A fresh EQUAL hash table of the KEY VALUE pairs KVS (subagents.lisp's
-%JSON-OBJECT loads after this file)."
-  (let ((h (make-hash-table :test 'equal)))
-    (loop for (k v) on kvs by #'cddr do (setf (gethash k h) v))
-    h))
+(defun %search-description (pending)
+  "The search tool's description; PENDING: the deferred names not loaded."
+  (let ((n (length pending)))
+    (format nil "~a~%Deferred tools: ~{~a~^, ~}~@[, … and ~d more~]"
+            +tool-search-description+
+            (subseq pending 0 (min n 200))
+            (and (> n 200) (- n 200)))))
 
 (defun deferred-tool-source-loaded (source)
   "→ the loaded names, in load order."
@@ -238,44 +239,25 @@ INNER is listed outside the lock."
 (defun %search-name-p (source name)
   (equal name (deferred-tool-source-search-tool-name source)))
 
-(defun %search-tool (source pending)
-  "The search tool's LLM-TOOL; PENDING: the deferred names not loaded."
-  (let ((n (length pending)))
-    (make-llm-tool
-     :name (deferred-tool-source-search-tool-name source)
-     :description (format nil "~a~%Deferred tools: ~{~a~^, ~}~@[, … and ~d more~]"
-                          +tool-search-description+
-                          (subseq pending 0 (min n 200))
-                          (and (> n 200) (- n 200)))
-     :parameters (%deferred-json
-                  "type" "object"
-                  "properties" (%deferred-json
-                                "query" (%deferred-json "type" "string")
-                                "max_results" (%deferred-json "type" "integer"
-                                                              "minimum" 1 "maximum" 20))
-                  "required" (vector "query")))))
-
-(defun %search-arguments (source arguments)
-  "ARGUMENTS (JSON text, hash table or plist) → (values query max-results).
-Signals AGENT-ERROR on a missing or non-string query, or max_results outside 1..20."
-  (let* ((tool (deferred-tool-source-search-tool-name source))
-         (args (cond ((hash-table-p arguments) arguments)
-                     ((stringp arguments)
-                      (let ((parsed (try-parse-json-output arguments)))
-                        (and (hash-table-p parsed) parsed)))
-                     ((and (consp arguments) (keywordp (car arguments)))
-                      (%deferred-json "query" (getf arguments :query)
-                                      "max_results" (or (getf arguments :max-results)
-                                                        (getf arguments :max_results))))))
-         (query (and args (gethash "query" args)))
-         (max (and args (gethash "max_results" args))))
-    (unless (stringp query)
-      (error 'agent-error :message (format nil "~a needs a query" tool)))
-    (when (or (null max) (eq max :null) (eq max 'null))
-      (setf max (deferred-tool-source-max-results source)))
-    (unless (typep max '(integer 1 20))
-      (error 'agent-error :message (format nil "~a max_results must be 1 to 20" tool)))
-    (values query max)))
+(define-tool (%search-tool source deferrable)
+    (:name (deferred-tool-source-search-tool-name source)
+     :description (%search-description (%deferred-pending-names source deferrable))
+     :on-loop t)
+    ((query string)
+     (max-results integer :minimum 1 :maximum 20 :optional t))
+  "The search tool of SOURCE over its DEFERRABLE tools: load the matches, ON-LOAD,
+and say what was loaded."
+  (multiple-value-bind (matches missing)
+      (tool-search-matches deferrable query
+                           :max-results (or max-results
+                                            (deferred-tool-source-max-results source)))
+    (let* ((pending-count (length (%deferred-pending-names source deferrable)))
+           (new (%deferred-add-loaded source
+                                      (loop for tool in deferrable
+                                            when (member tool matches :test #'eq)
+                                              collect (llm-tool-name tool)))))
+      (%deferred-notify source new :search)
+      (%search-result-text query matches missing pending-count))))
 
 (defun %first-line (text)
   (let* ((text (or text ""))
@@ -294,28 +276,6 @@ Signals AGENT-ERROR on a missing or non-string query, or max_results outside 1..
     (when missing
       (format s "~%Not found: ~{~a~^, ~}" missing))))
 
-(defun %invoke-search (source deferrable arguments callback error-callback)
-  "The search call: load the matches, ON-LOAD, then CALLBACK with the result
-text on the loop. Bad arguments: their AGENT-ERROR to ERROR-CALLBACK. → NIL."
-  (let ((ok (or callback (lambda (value) (declare (ignore value)))))
-        (err (or error-callback #'error)))
-    (multiple-value-bind (query max condition)
-        (handler-case (%search-arguments source arguments)
-          (agent-error (c) (values nil nil c)))
-      (if condition
-          (%call-on-loop (lambda () (funcall err condition)))
-          (multiple-value-bind (matches missing)
-              (tool-search-matches deferrable query :max-results max)
-            (let* ((pending-count (length (%deferred-pending-names source deferrable)))
-                   (ordered (loop for tool in deferrable
-                                  when (member tool matches :test #'eq)
-                                    collect (llm-tool-name tool)))
-                   (new (%deferred-add-loaded source ordered))
-                   (text (%search-result-text query matches missing pending-count)))
-              (%deferred-notify source new :search)
-              (%call-on-loop (lambda () (funcall ok text))))))))
-  nil)
-
 (defmethod list-agent-tools ((source deferred-tool-source) &key context)
   (multiple-value-bind (tools deferrable active) (%deferral source context)
     (if (not active)
@@ -323,7 +283,7 @@ text on the loop. Bad arguments: their AGENT-ERROR to ERROR-CALLBACK. → NIL."
         (let ((pending (%deferred-pending-names source deferrable)))
           (append (remove-if (lambda (tool) (member (llm-tool-name tool) pending :test #'equal))
                              tools)
-                  (list (%search-tool source pending)))))))
+                  (list (%search-tool source deferrable)))))))
 
 (defmethod tool-executable-p ((source deferred-tool-source) name &key context)
   (if (and (%search-name-p source name)
@@ -346,7 +306,9 @@ text on the loop. Bad arguments: their AGENT-ERROR to ERROR-CALLBACK. → NIL."
     (declare (ignore tools))
     (cond
       ((and active (%search-name-p source name))
-       (%invoke-search source deferrable arguments callback error-callback))
+       (invoke-tool-async (%search-tool source deferrable) name arguments
+                          :context context :callback callback
+                          :error-callback error-callback))
       (t
        ;; Auto-load: only a call the permission path let run reaches here.
        (when (and active (%find-tool name deferrable))

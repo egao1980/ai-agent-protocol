@@ -98,8 +98,8 @@
   (let ((d (%df 12 :threshold 5)))
     (let ((text (%df-search d "spaceship")))
       (ok (search "No deferred tool matches \"spaceship\" (12 deferred)" text)))
-    (ok (typep (nth-value 1 (%ts-call d "tool_search" "{}")) 'agent-error) "a query is needed")
-    (ok (typep (nth-value 1 (%df-search d "invoice" 50)) 'agent-error) "max_results 1..20")
+    (ok (typep (nth-value 1 (%ts-call d "tool_search" "{}")) 'tool-input-error) "a query is needed")
+    (ok (typep (nth-value 1 (%df-search d "invoice" 50)) 'tool-input-error) "max_results 1..20")
     (ok (equal '("tool_search") (%ts-names d)) "nothing loaded")))
 
 (deftest deferred-search-max-results
