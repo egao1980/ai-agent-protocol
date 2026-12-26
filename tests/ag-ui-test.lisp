@@ -158,7 +158,11 @@
 (deftest ag-ui-resume-denies
   (with-agent-loop
     (let* ((agent (%gated-agent))
-           (run (run-ai-agent agent "go"))
+           (first-events '())
+           (run (run-ai-agent agent "go"
+                              :on-event (lambda (kind payload)
+                                          (declare (ignore payload))
+                                          (push kind first-events))))
            (interrupts (ai-agent-protocol/ag-ui:run-interrupts run))
            (input (ag-ui-protocol:make-run-agent-input
                    :thread-id "t1" :run-id "r2"
@@ -166,10 +170,18 @@
                                   :interrupt-id (ag-ui-protocol:interrupt-id
                                                  (first interrupts))
                                   :payload (ag-ui-protocol:json-object
-                                            "approved" nil))))))
-      (ai-agent-protocol/ag-ui:resume-ag-ui-agent-run run input)
+                                            "approved" nil)))))
+           (id (agent-invocation-id (first (agent-run-pending run))))
+           (events (ai-agent-protocol/ag-ui:resume-ag-ui-agent-run run input))
+           (results (remove-if-not
+                     (lambda (e) (typep e 'ag-ui-protocol:tool-call-result-event)) events)))
       (ok (eq :denied (agent-invocation-status
-                       (first (agent-run-invocations run))))))))
+                       (first (agent-run-invocations run)))))
+      ;; #104: the denial belongs to the resumed stream
+      (ok (= 1 (length results)))
+      (ok (equal id (and results (ag-ui-protocol:tool-call-id (first results)))))
+      (ok (eq :finished (first first-events))
+          "the finished stream of the first run gets nothing more"))))
 
 (deftest ag-ui-resume-applies-edited-args
   (with-agent-loop

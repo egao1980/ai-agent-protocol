@@ -440,12 +440,14 @@ and assistant tool calls in it are taken as the client sent them."
       ;; `pending` and there is no way to tell them from fresh calls.
       (dolist (inv (agent-run-pending run))
         (mark-tool-resumed encoder (agent-invocation-id inv)))
+      ;; Before APPLY-RESUME: a denied call is reported while its answer is applied,
+      ;; and belongs to this stream, not to the finished one (#104).
+      (setf (agent-run-on-event run)
+            (lambda (kind payload) (encode-agent-event encoder kind payload)))
       (handler-bind ((error (lambda (c) (encode-agent-event encoder :error c))))
         (apply-resume run input))
       (handler-case
-          (resume-ai-agent run
-                           :on-event (lambda (kind payload)
-                                       (encode-agent-event encoder kind payload)))
+          (resume-ai-agent run)
         (error (c) (encode-agent-event encoder :error c)))
       (ag-ui-encoder-events encoder))))
 
