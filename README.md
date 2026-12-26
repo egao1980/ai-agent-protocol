@@ -190,7 +190,7 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
   - A denial in an AG-UI resume is sent on the resumed stream (#104).
   - `continue-ai-agent-async` is a generic function. With `/telemetry` each continuation is its own `invoke_agent` span with the same `gen_ai.conversation.id` (#105).
   - The source of a tool call is looked up on a worker, so an MCP listing no longer blocks the event loop (#106).
-- **Logging** (0.27.0, #107). The core writes one [log-protocol](https://github.com/egao1980/log-protocol) line per major branch, with the run's session and step.
+- **Logging** (0.27.0, #107). The core writes one [log-protocol](https://github.com/egao1980/log-protocol) line per major branch, with the run's session and step. The logger is `AI-AGENT-PROTOCOL` (0.28.4, #113).
   - `info`: run started, resumed, continued, finished with its reason.
   - `warn`: a model call retried or given up, a compaction on overflow, a failed tool, a failed or lost subagent, a failed run, an await timeout.
   - No tool arguments, results or error texts. Without a configured backend the lines go to standard error; `(stack-log:set-level :warn)` keeps only the problems.

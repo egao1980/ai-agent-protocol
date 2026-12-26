@@ -73,8 +73,7 @@ see *PROPAGATED-SPECIALS* as here."
   "One log line about RUN at LEVEL (:INFO or :WARN), with its session and step.
 No tool arguments, results or error texts of tools: they are the user's data."
   (stack-log:with-context (:session (agent-run-session run) :step (agent-run-step run))
-    (apply (ecase level (:info #'stack-log:info) (:warn #'stack-log:warn))
-           message fields)))
+    (stack-log:log-record level "AI-AGENT-PROTOCOL" message fields)))
 
 (defun %await (start-fn &key timeout)
   "Drive the bound loop until START-FN's callback/error-callback fires. After
