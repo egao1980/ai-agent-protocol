@@ -62,6 +62,20 @@
     (ok (= 1 (length (%lines-with lines "WARN" "model call failed, giving up" "no such model"))))
     (ok (= 1 (length (%lines-with lines "WARN" "agent run failed" "session=conv-1"))))))
 
+(deftest every-log-line-names-the-library
+  ;; #113: the logger is the library, whatever *PACKAGE* is when a run logs
+  (let ((lines (with-agent-loop
+                 (%logging
+                   (let ((*package* (find-package '#:common-lisp-user)))
+                     (run-ai-agent
+                      (%logged-agent
+                       (%scripted (lambda () (error 'llm-transport-error :kind :reset))
+                                  (%resp "done")))
+                      "go"))))))
+    (ok (= 3 (length lines)))
+    (ok (= 1 (length (%lines-with lines "WARN AI-AGENT-PROTOCOL - model call failed, retrying"))))
+    (ok (= 3 (length (%lines-with lines " AI-AGENT-PROTOCOL - "))))))
+
 (deftest a-timed-out-run-is-logged
   (let ((lines (with-agent-loop
                  (%logging
