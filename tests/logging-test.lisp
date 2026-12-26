@@ -56,10 +56,13 @@
                                  (%logged-agent
                                   (lambda (b turns &key &allow-other-keys)
                                     (declare (ignore b turns))
-                                    (error 'llm-error :message "no such model")))
+                                    (error 'llm-not-found :status 404 :message "no such model")))
                                  "go")
-                           'llm-error))))))
-    (ok (= 1 (length (%lines-with lines "WARN" "model call failed, giving up" "no such model"))))
+                                'llm-not-found))))))
+    (ok (= 1 (length (%lines-with lines "WARN" "model call failed, giving up"
+                                  "error=LLM-NOT-FOUND" "status=404"))))
+    ;; #122: the text of a provider error can hold the prompt.
+    (ok (null (%lines-with lines "no such model")))
     (ok (= 1 (length (%lines-with lines "WARN" "agent run failed" "session=conv-1"))))))
 
 (deftest every-log-line-names-the-library

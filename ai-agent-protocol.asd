@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.29.0"
+  :version "0.30.0"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -106,13 +106,14 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/telemetry"
-  :version "0.3.4"
+  :version "0.4.0"
   :description "GenAI semconv spans per agent run and tool invocation, with the run audit trail"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "ai-agent-protocol" "0.28.0") (:version "telemetry-protocol" "0.5.0")
-               (:version "llm-protocol" "0.14.0") "llm-protocol/telemetry"
-               "bordeaux-threads")
+  :depends-on ((:version "ai-agent-protocol" "0.28.0") (:version "telemetry-protocol" "0.6.0")
+               (:version "llm-protocol" "0.15.0") "llm-protocol/telemetry"
+               "bordeaux-threads"
+               "cl-ppcre")
   :serial t
   :pathname "src/telemetry"
   :components ((:file "package")
@@ -187,7 +188,9 @@
                (:file "event-kinds-test")
                (:file "tools-test")
                (:file "guardrails-test")
-               (:file "run-policy-test"))
+               (:file "run-policy-test")
+               ;; 0.30.0 (#122)
+               (:file "span-content-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))
