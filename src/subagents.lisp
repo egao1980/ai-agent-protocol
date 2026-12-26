@@ -224,39 +224,40 @@ return its SUBAGENT-TASK. The child's report lands in PARENT's inbox."
     (%emit parent :subagent (list :event :started :task task))
     task))
 
-(defun continue-ai-agent-async (run message &key callback error-callback)
-  "Continue a finished (non-paused) RUN with a follow-up user MESSAGE (string
+(defgeneric continue-ai-agent-async (run message &key callback error-callback)
+  (:documentation "Continue a finished (non-paused) RUN with a follow-up user MESSAGE (string
 or LLM-TURN): the step count restarts and the loop runs to the next finish.
 Each continuation opens a new journal segment (AGENT-RUN-SEGMENT), so its
 steps never replay the earlier segments' records.
 
 Continuing is a fresh turn: a cancel of the previous one (CANCEL-AGENT-RUN)
-is cleared, and so is any assistant turn it left in flight (#29)."
-  (when (member (agent-run-finish-reason run) '(:approval :deferred) :test #'eq)
-    (error 'agent-error :run run
-                        :message "run is paused for approval; resume it instead"))
-  (%event-context)
-  (setf (agent-run-handle-canceled-p (agent-run-handle run)) nil)
-  (%settle-in-flight run)
-  (setf (agent-run-finish-reason run) nil
-        (agent-run-step run) 0
-        (%agent-run-step-limit run) nil
-        (agent-run-segment run) (1+ (agent-run-segment run))
-        (agent-run-wrap-up-p run) nil
-        (agent-run-compacted-step run) nil
-        (agent-run-generate-attempt run) 1
-        ;; 0.16.0 per-chain state (src/resilience.lisp)
-        (%agent-run-continuations run) 0
-        (%agent-run-continuing-p run) nil
-        (%agent-run-chain-text run) nil
-        (%agent-run-chain-response run) nil
-        (%agent-run-length-retry-step run) nil
-        (agent-run-turns run)
-        (append (agent-run-turns run)
-                (list (if (stringp message) (user-turn message) message))))
-  (multiple-value-bind (ok err) (%begin-drive run callback error-callback)
-    (%call-on-loop (%on-run run (lambda () (%tick-run run ok err))))
-    (agent-run-handle run)))
+is cleared, and so is any assistant turn it left in flight (#29).")
+  (:method ((run agent-run) message &key callback error-callback)
+    (when (member (agent-run-finish-reason run) '(:approval :deferred) :test #'eq)
+      (error 'agent-error :run run
+                          :message "run is paused for approval; resume it instead"))
+    (%event-context)
+    (setf (agent-run-handle-canceled-p (agent-run-handle run)) nil)
+    (%settle-in-flight run)
+    (setf (agent-run-finish-reason run) nil
+          (agent-run-step run) 0
+          (%agent-run-step-limit run) nil
+          (agent-run-segment run) (1+ (agent-run-segment run))
+          (agent-run-wrap-up-p run) nil
+          (agent-run-compacted-step run) nil
+          (agent-run-generate-attempt run) 1
+          ;; 0.16.0 per-chain state (src/resilience.lisp)
+          (%agent-run-continuations run) 0
+          (%agent-run-continuing-p run) nil
+          (%agent-run-chain-text run) nil
+          (%agent-run-chain-response run) nil
+          (%agent-run-length-retry-step run) nil
+          (agent-run-turns run)
+          (append (agent-run-turns run)
+                  (list (if (stringp message) (user-turn message) message))))
+    (multiple-value-bind (ok err) (%begin-drive run callback error-callback)
+      (%call-on-loop (%on-run run (lambda () (%tick-run run ok err))))
+      (agent-run-handle run))))
 
 (defun continue-ai-agent (run message)
   "Await CONTINUE-AI-AGENT-ASYNC (drives the bound event loop). → RUN."

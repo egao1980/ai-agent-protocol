@@ -725,27 +725,33 @@ REDACT-TOOL-CONTENT, or NIL to store content unredacted.")
     (unless (member reason '(:approval :deferred) :test #'eq)
       (%finish-run-state state run :ok))))
 
+(defun %call-with-run-state (state next args callback error-callback)
+  "Call NEXT with the keyword ARGS under STATE, which ends with the run: in
+CALLBACK, in ERROR-CALLBACK or on an error signalled here."
+  (handler-case
+      (%with-run-state (state)
+        (apply next
+               (%with-callback-args
+                args
+                (lambda (run)
+                  (%handle-run-callback state run)
+                  (when callback (funcall callback run)))
+                (lambda (condition)
+                  (%handle-run-error state condition)
+                  (funcall (or error-callback #'error) condition)))))
+    (error (condition)
+      (%handle-run-error state condition)
+      (error condition))))
+
 (defmethod run-ai-agent-async :around ((agent ai-agent) turns
                                        &rest args &key callback error-callback
                                        &allow-other-keys)
-  (let* ((state (%start-run-state agent
-                                  :request-model (%agent-request-model agent)
-                                  :tool-call-id *current-tool-call-id*))
-         (call-args
-           (%with-callback-args
-            args
-            (lambda (run)
-              (%handle-run-callback state run)
-              (when callback (funcall callback run)))
-            (lambda (condition)
-              (%handle-run-error state condition)
-              (funcall (or error-callback #'error) condition)))))
-    (handler-case
-        (%with-run-state (state)
-          (apply #'call-next-method agent turns call-args))
-      (error (condition)
-        (%handle-run-error state condition)
-        (error condition)))))
+  (%call-with-run-state (%start-run-state agent
+                                          :request-model (%agent-request-model agent)
+                                          :tool-call-id *current-tool-call-id*)
+                        (lambda (&rest args)
+                          (apply #'call-next-method agent turns args))
+                        args callback error-callback))
 
 (defmethod resume-ai-agent-async :around ((run agent-run) &rest args
                                           &key callback error-callback
@@ -753,21 +759,25 @@ REDACT-TOOL-CONTENT, or NIL to store content unredacted.")
   (let ((state (%lookup-run-state run)))
     (if (null state)
         (apply #'call-next-method run args)
-        (let ((call-args
-                (%with-callback-args
-                 args
-                 (lambda (r)
-                   (%handle-run-callback state r)
-                   (when callback (funcall callback r)))
-                 (lambda (condition)
-                   (%handle-run-error state condition)
-                   (funcall (or error-callback #'error) condition)))))
-          (handler-case
-              (%with-run-state (state)
-                (apply #'call-next-method run call-args))
-            (error (condition)
-              (%handle-run-error state condition)
-              (error condition)))))))
+        (%call-with-run-state state
+                              (lambda (&rest args)
+                                (apply #'call-next-method run args))
+                              args callback error-callback))))
+
+(defmethod continue-ai-agent-async :around ((run agent-run) message &rest args
+                                            &key callback error-callback)
+  "A continued run is a new invoke_agent span of the same conversation (#105)."
+  (if (member (agent-run-finish-reason run) '(:approval :deferred) :test #'eq)
+      ;; Refused: the paused run keeps its open span.
+      (call-next-method)
+      (%call-with-run-state (or (%lookup-run-state run) ; still going
+                                (%start-run-state (agent-run-agent run)
+                                                  :run run
+                                                  :conversation-id (agent-run-session run)
+                                                  :tool-call-id *current-tool-call-id*))
+                            (lambda (&rest args)
+                              (apply #'call-next-method run message args))
+                            args callback error-callback)))
 
 (defmethod invoke-tool-async :around (source name arguments
                                       &key context callback error-callback)
