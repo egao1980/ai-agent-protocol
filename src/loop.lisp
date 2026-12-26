@@ -1025,7 +1025,9 @@ turns it off), then finish :max-steps."
 (defun %tick-run (run callback error-callback)
   (when (%check-canceled run callback)
     (return-from %tick-run))
-  (let ((max (or (agent-settings-max-steps (agent-run-settings run)) 20)))
+  (let ((max (or (%agent-run-step-limit run)
+                 (agent-settings-max-steps (agent-run-settings run))
+                 20)))
     (when (>= (agent-run-step run) max)
       (let ((act (restart-case
                      (progn
@@ -1035,8 +1037,8 @@ turns it off), then finish :max-steps."
                        :finish)
                    (continue ()
                      :report "Allow one more step and continue"
-                     (setf (agent-settings-max-steps (agent-run-settings run))
-                           (1+ max))
+                     ;; On the run: the settings object is the agent's own (#97).
+                     (setf (%agent-run-step-limit run) (1+ max))
                      (progn :continue))
                    (abort ()
                      :report "Stop the run"

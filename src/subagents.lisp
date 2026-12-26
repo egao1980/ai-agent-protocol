@@ -240,6 +240,7 @@ is cleared, and so is any assistant turn it left in flight (#29)."
   (%settle-in-flight run)
   (setf (agent-run-finish-reason run) nil
         (agent-run-step run) 0
+        (%agent-run-step-limit run) nil
         (agent-run-segment run) (1+ (agent-run-segment run))
         (agent-run-wrap-up-p run) nil
         (agent-run-compacted-step run) nil

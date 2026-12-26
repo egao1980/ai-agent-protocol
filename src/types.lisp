@@ -294,6 +294,9 @@ ends with CHAIN-RESPONSE, or NIL.")
 a truncated tool call (rule 4a), or NIL.")
    (manual-compactions :accessor %agent-run-manual-compactions :initform 0
                        :documentation "COMPACT-AGENT-RUN calls (journal keys).")
+   (step-limit :accessor %agent-run-step-limit :initform nil
+               :documentation "Step limit an AGENT-MAX-STEPS CONTINUE raised, for
+this run (until the next CONTINUE-AI-AGENT-ASYNC); NIL → the settings'.")
    ;; internal, not journaled (src/async.lisp)
    (drive :accessor %agent-run-drive :initform nil
           :documentation "RUN-DRIVE of the current RUN / RESUME / CONTINUE call.")))

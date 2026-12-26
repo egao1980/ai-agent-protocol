@@ -182,3 +182,32 @@ subagent's status then."
           (%status-after-a-late-failure
            (%resp "started it")
            (lambda (run) (continue-ai-agent run "more"))))))
+
+;;; --- #97: CONTINUE at the step limit raises it for that run only ---
+
+(deftest max-steps-continue-leaves-the-settings-alone
+  (with-agent-loop
+    (let* ((calls 0)
+           (agent (make-ai-agent
+                   :name "x"
+                   :backend (make-mock-llm-backend
+                             :handler (lambda (b turns &key &allow-other-keys)
+                                        (declare (ignore b turns))
+                                        (incf calls)
+                                        (%call "c1" "t" "{}")))
+                   :tools (list (make-function-tool
+                                 :name "t"
+                                 :handler (lambda (args) (declare (ignore args)) "ok")))
+                   :settings (make-agent-settings
+                              :max-steps 1 :timeout 10 :extra '(:max-steps-wrap-up nil))))
+           (left 1))
+      (handler-bind ((agent-max-steps (lambda (c)
+                                        (when (plusp left)
+                                          (decf left)
+                                          (continue c)))))
+        (run-ai-agent agent "hi"))
+      (ok (= 2 calls) "one step more than the limit")
+      (ok (eql 1 (agent-settings-max-steps (ai-agent-settings agent))))
+      (setf calls 0)
+      (run-ai-agent agent "again")
+      (ok (= 1 calls) "a later run keeps the agent's limit"))))
