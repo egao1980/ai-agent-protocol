@@ -122,6 +122,8 @@ server tool calls and provider blocks (Anthropic compaction) replay exactly."
                               :memory (ai-agent-memory agent)
                               :finish-reason :stop)))
     (setf (agent-run-parent run) (subagent-task-parent task))
+    (setf (%agent-run-inherited-permission-policies run)
+          (%run-permission-policies (subagent-task-parent task)))
     (%init-run-instructions run)
     run))
 

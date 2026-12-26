@@ -306,7 +306,14 @@ this run (until the next CONTINUE-AI-AGENT-ASYNC); NIL → the settings'.")
    (drive :accessor %agent-run-drive :initform nil
           :documentation "RUN-DRIVE of the current RUN / RESUME / CONTINUE call.")
    (guarded-turns :initform nil :accessor %agent-run-guarded-turns
-                  :documentation "The user turns the guardrails have checked.")))
+                  :documentation "The user turns the guardrails have checked.")
+   (bound-permission-policy :accessor %agent-run-bound-permission-policy :initform nil
+                            :documentation "*PERMISSION-POLICY* where RUN / RESUME / CONTINUE was
+last called with one bound (#114).")
+   (inherited-permission-policies :accessor %agent-run-inherited-permission-policies
+                                  :initform nil
+                                  :documentation "The policies of the run that started this
+one as a tool or a subagent.")))
 
 (defstruct (run-journal-state (:conc-name run-journal-))
   "Inbox bookkeeping of a run whose journal carries run state."
@@ -317,6 +324,10 @@ this run (until the next CONTINUE-AI-AGENT-ASYNC); NIL → the settings'.")
 (defvar *subagent-parent* nil
   "Bound to the parent AGENT-RUN while it starts a background subagent;
 RUN-AI-AGENT-ASYNC records it as the new run's AGENT-RUN-PARENT.")
+
+(defvar *inherited-permission-policies* '()
+  "Bound to the starting run's policies while it starts a nested agent or a
+subagent; RUN-AI-AGENT-ASYNC records them on the new run.")
 
 (defun make-agent-run (&key agent turns invocations pending (step 0)
                          finish-reason last-response handle on-event on-part

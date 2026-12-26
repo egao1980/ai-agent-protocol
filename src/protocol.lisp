@@ -157,13 +157,15 @@ Sync handlers run off the event loop. An AI-AGENT source runs as a subagent.")
             (funcall err (make-condition 'agent-unknown-tool-error :name name))))
          nil)
         (t
-         (run-ai-agent-async
-          child
-          (if (and (stringp arguments) (plusp (length arguments)))
-              arguments
-              (or arguments ""))
-          :callback (lambda (nested) (%nested-agent-done nested ok err))
-          :error-callback err))))))
+         (let ((*inherited-permission-policies*
+                 (%run-permission-policies (%context-get context :run))))
+           (run-ai-agent-async
+            child
+            (if (and (stringp arguments) (plusp (length arguments)))
+                arguments
+                (or arguments ""))
+            :callback (lambda (nested) (%nested-agent-done nested ok err))
+            :error-callback err)))))))
 
 (defgeneric invoke-tool (source name arguments &key context)
   (:documentation "Await INVOKE-TOOL-ASYNC. Requires a bound event loop.")

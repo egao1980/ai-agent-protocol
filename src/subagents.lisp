@@ -217,7 +217,7 @@ return its SUBAGENT-TASK. The child's report lands in PARENT's inbox."
                                             :agent agent :parent parent)))
     (setf (agent-run-subagents parent)
           (append (agent-run-subagents parent) (list task)))
-    (let* ((handle (let ((*subagent-parent* parent))
+    (let* ((handle (let ((*subagent-parent* parent) (*inherited-permission-policies* (%run-permission-policies parent)))
                      (run-ai-agent-async
                       agent prompt
                       :callback (lambda (child) (%subagent-done task child))

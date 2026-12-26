@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.28.1"
+  :version "0.28.2"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -184,7 +184,8 @@
                (:file "logging-test")
                (:file "event-kinds-test")
                (:file "tools-test")
-               (:file "guardrails-test"))
+               (:file "guardrails-test")
+               (:file "run-policy-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

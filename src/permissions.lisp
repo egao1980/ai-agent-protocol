@@ -172,7 +172,10 @@ is (\"*\"). Specialize for a source, or give a FUNCTION-TOOL
 
 (defvar *permission-policy* nil
   "Global policy layer over every run: rules, a function or NIL. It can only
-tighten the rules' effect (see PERMISSION-POLICY-EFFECT).")
+tighten the rules' effect (see PERMISSION-POLICY-EFFECT). A run keeps the one
+bound where it was started, resumed or continued, on whatever thread its loop
+runs; nested agents and subagents inherit it. The value bound where a call is
+decided applies too.")
 
 (defun %policy-effect (policy action resources effect)
   "PERMISSION-POLICY-EFFECT of a policy-protocol POLICY."
@@ -326,8 +329,10 @@ of NAME touching RESOURCES (see AGENT-PERMISSION)."
                 (permission-rules-effect (append rules approved) name resources)
               (when (member answer '(:allow :deny))
                 (setf effect answer rule answer-rule decision answer-decision))))))
-      (dolist (policy (list (%context-get context :permission-policy)
-                            *permission-policy*))
+      (dolist (policy (list* (%context-get context :permission-policy)
+                             *permission-policy*
+                             (remove *permission-policy*
+                                     (%context-get context :run-permission-policies))))
         (multiple-value-bind (tight tight-rule tight-decision)
             (permission-policy-effect policy name resources effect)
           (when (and tight (> (%effect-rank tight) (%effect-rank effect)))
@@ -350,10 +355,25 @@ ones the deciding RULE matches; failing that, all of them."
           resources)
       resources))
 
+(defun %keep-permission-policy (run)
+  "RUN is started, resumed or continued here: keep the *PERMISSION-POLICY* bound
+here, if any, for the calls decided later."
+  (when *permission-policy*
+    (setf (%agent-run-bound-permission-policy run) *permission-policy*)))
+
+(defun %run-permission-policies (run)
+  "The policies RUN keeps: its own bound one, then the inherited ones."
+  (when run
+    (let ((bound (%agent-run-bound-permission-policy run))
+          (inherited (%agent-run-inherited-permission-policies run)))
+      (if bound (adjoin bound inherited) inherited))))
+
 (defun %permission-context (run)
   (list :run run
         :permissions (%extra run :permissions)
         :permission-policy (%extra run :permission-policy)
+        :run-permission-policies
+        (%run-permission-policies run)
         :permission-store (%extra run :permission-store)
         :approved-permissions (agent-run-approved-permissions run)))
 

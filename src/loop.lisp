@@ -1203,6 +1203,7 @@ USE-VALUE to a handler bound around the loop.)"
                :memory (ai-agent-memory agent)
                :durability dur)))
     (setf (agent-run-parent run) *subagent-parent*)
+    (setf (%agent-run-inherited-permission-policies run) *inherited-permission-policies*)
     (%init-run-instructions run)
     (%init-journal-state run)
     (multiple-value-bind (ok err)
