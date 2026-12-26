@@ -1,12 +1,12 @@
 (defsystem "ai-agent-protocol"
-  :version "0.28.4"
+  :version "0.29.0"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "llm-protocol" "0.14.1") "event-protocol" "bordeaux-threads"
                (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
                ;; 0.21.0: call ids (UUIDv7), escaped prompt-tag attributes
-               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") (:version "json-protocol" "0.22.0") (:version "log-protocol" "0.3.0") (:version "schema-protocol" "0.8.0") (:version "schema-protocol-json" "0.7.1") "cl-ppcre" (:version "policy-protocol" "0.6.1") (:version "logic-backend-datalog" "0.3.0"))
+               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") (:version "json-protocol" "0.22.0") (:version "log-protocol" "0.3.0") (:version "schema-protocol" "0.8.0") (:version "schema-protocol-json" "0.7.1") "cl-ppcre" (:version "policy-protocol" "0.9.0") (:version "logic-backend-datalog" "0.3.0"))
   :properties (:cl-repo
                (:ci (:with ("ai-agent-protocol/mcp"
                             "ai-agent-protocol/policy"
@@ -39,11 +39,11 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/mcp"
-  :version "0.4.6"
+  :version "0.5.0"
   :description "mcp-protocol tool source + sampling handler for ai-agent-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "ai-agent-protocol" "0.28.0") (:version "mcp-protocol" "0.9.0")
+  :depends-on ((:version "ai-agent-protocol" "0.29.0") (:version "mcp-protocol" "0.9.0")
                (:version "llm-protocol" "0.14.0")
                "bordeaux-threads"
                "json-protocol")
@@ -154,6 +154,7 @@
                (:file "durability-test")
                (:file "harness-test")
                (:file "permissions-test")
+               (:file "unreported-resources-test")
                (:file "subagents-test")
                (:file "instructions-test")
                (:file "durable-state-test")

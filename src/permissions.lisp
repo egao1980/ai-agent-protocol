@@ -6,9 +6,11 @@
 ;;; concatenated lowest first (agent, then run settings) and the LAST matching
 ;;; rule wins. With several resources a deny on any wins, then an ask. No rule
 ;;; matches → the tool's own default (TOOL-NEEDS-APPROVAL-P → :ask, else
-;;; :allow). A policy layer on top may only tighten (allow → ask/deny,
-;;; ask → deny). :ask is the existing approval pause; :deny is a
-;;; TOOL-PERMISSION-DENIED tool result, not an abort.
+;;; :allow). The resource "*" (a tool that reports none) means any resource:
+;;; asks and denies on narrower patterns apply to it too (#118). A policy layer
+;;; on top may only tighten (allow → ask/deny, ask → deny). :ask is the
+;;; existing approval pause; :deny is a TOOL-PERMISSION-DENIED tool result, not
+;;; an abort.
 
 (deftype permission-effect ()
   '(member :allow :ask :deny))
@@ -132,16 +134,50 @@ then an ask. A rule's id is its position."
   (ecase (policy:decision-effect decision)
     (:permit :allow) (:ask :ask) (:forbid :deny) (:no-decision nil)))
 
+(defun %narrow-rules (rules action)
+  "The asks and denies of RULES for ACTION that name specific resources and come
+after the last rule for ACTION whose pattern covers \"*\": what may concern a
+call that does not say which resources it touches."
+  (let* ((start (position-if (lambda (rule) (permission-rule-matches-p rule action "*"))
+                             rules :from-end t)))
+    (remove-if-not (lambda (rule)
+                     (and (member (permission-rule-effect rule) '(:ask :deny))
+                          (permission-glob-match-p (permission-rule-action rule) action)))
+                   (nthcdr (if start (1+ start) 0) rules))))
+
+(defun %narrow-rules-policy (narrow rules)
+  "The layer behind PERMISSION-RULES-POLICY for a call that reports \"*\": NARROW,
+some of RULES, each on that resource; the strictest wins. Ids as there."
+  (policy:make-policy
+   :name "unreported resources" :combining :forbid-overrides
+   :rules (loop for rule in narrow
+                collect (list* (if (eq :deny (permission-rule-effect rule)) 'forbid 'ask)
+                               :id (princ-to-string (position rule rules))
+                               :action (permission-rule-action rule)
+                               :resource '(:exact "*")
+                               (and (permission-rule-feedback rule)
+                                    (list :feedback (permission-rule-feedback rule)))))))
+
 (defun permission-rules-effect (rules action resources)
   "→ (values EFFECT RULE DECISION). Per resource the last rule in RULES matching
 ACTION and it wins; across RESOURCES a deny wins, then an ask, then allow.
 EFFECT is NIL when no rule decides (some resource matched nothing and none asks
 or denies). RULE is the rule that decided. DECISION is the policy-protocol
-decision: POLICY-EXPLAIN says which rule and resource it was."
+decision: POLICY-EXPLAIN says which rule and resource it was.
+The resource \"*\" (also: no RESOURCES) means the call may touch anything: asks
+and denies for ACTION then apply whatever their resource pattern, the strictest
+one first, unless a later rule whose pattern covers \"*\" decides (#118)."
   (when rules
-    (let* ((decision (policy:evaluate-policy
-                      (permission-rules-policy rules)
-                      (list :action action :resources (or resources (list "*")))))
+    (let* ((resources (or resources (list "*")))
+           (narrow (and (member "*" resources :test #'equal)
+                        (%narrow-rules rules action)))
+           (policy (permission-rules-policy rules))
+           (decision (policy:evaluate-policy
+                      (if narrow
+                          (policy:make-layered-policy
+                           policy (%narrow-rules-policy narrow rules))
+                          policy)
+                      (list :action action :resources resources)))
            (effect (%decision-permission-effect decision)))
       (values effect
               (and effect
@@ -154,8 +190,9 @@ decision: POLICY-EXPLAIN says which rule and resource it was."
 (defgeneric tool-permission-resources (source name arguments &key context)
   (:documentation "→ list of resource strings (paths, commands, URLs) a call of
 NAME on SOURCE with ARGUMENTS touches; the permission rules match each. Default
-is (\"*\"). Specialize for a source, or give a FUNCTION-TOOL
-:permission-resources.")
+is (\"*\"): the call may touch anything, so every ask and deny rule for the tool
+applies to it. Specialize for a source, or give a FUNCTION-TOOL
+:permission-resources. A tool that touches nothing reports its own name.")
   (:method (source name arguments &key context)
     (declare (ignore source name arguments context))
     (list "*"))
@@ -167,6 +204,17 @@ is (\"*\"). Specialize for a source, or give a FUNCTION-TOOL
                  (mapcar (lambda (r) (if (stringp r) r (princ-to-string r)))
                          (if (listp out) out (list out)))))
           (list "*")))))
+
+(defun %warn-unreported-resources (agent tools)
+  "Warn (PERMISSION-RESOURCES-MISSING) once per function tool of TOOLS without
+:PERMISSION-RESOURCES that a rule of AGENT on specific resources refuses or asks
+about as a whole. A subclass may have its own method, so it is not checked."
+  (dolist (tool tools)
+    (when (and (member (type-of tool) '(function-tool typed-tool))
+               (null (function-tool-permission-resources tool)))
+      (let ((rule (first (%narrow-rules (ai-agent-permissions agent) (llm-tool-name tool)))))
+        (when rule
+          (warn 'permission-resources-missing :tool (llm-tool-name tool) :rule rule))))))
 
 ;;; --- policy -------------------------------------------------------------------
 

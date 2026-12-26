@@ -8,7 +8,7 @@
 ;;; toolset (cache_tools, tool_error_behavior, process_tool_call, timeouts).
 ;;;
 ;;; MAKE-MCP-TOOL-SOURCE PEER &key (CACHE-TOOLS T) (TOOL-ERROR-BEHAVIOR :RETRY)
-;;;   PROCESS-TOOL-CALL TIMEOUT LIST-TIMEOUT
+;;;   PROCESS-TOOL-CALL TIMEOUT LIST-TIMEOUT PERMISSION-RESOURCES
 ;;;   PEER: an MCP-CLIENT (or an MCP-SERVER, in process). An unknown
 ;;;   TOOL-ERROR-BEHAVIOR signals TYPE-ERROR.
 ;;;
@@ -34,6 +34,11 @@
 ;;;   (llm-protocol's LLM-TOOL has no return-schema slot yet).
 ;;;   TOOL-NEEDS-APPROVAL-P: NIL (approval is the host's rules; wrap the source
 ;;;   in an APPROVAL-REQUIRED-TOOL-SOURCE for a predicate).
+;;;   TOOL-PERMISSION-RESOURCES: PERMISSION-RESOURCES, a function (NAME
+;;;   ARGUMENTS) of the server's tool name and the decoded arguments → the
+;;;   resource strings the call touches. Without it, or with NIL from it or
+;;;   unreadable arguments: ("*"), so every ask and deny rule for the tool
+;;;   applies (the argument names of a server mean nothing here).
 ;;;
 ;;; A call (INVOKE-TOOL-ASYNC)
 ;;;   Off the loop. ARGUMENTS (a JSON string as the loop gives it, a hash
@@ -98,20 +103,33 @@
                       :reader mcp-tool-source-process-tool-call :initform nil)
    (timeout :initarg :timeout :reader mcp-tool-source-timeout :initform nil)
    (list-timeout :initarg :list-timeout :reader mcp-tool-source-list-timeout :initform nil)
+   (permission-resources :initarg :permission-resources
+                         :reader mcp-tool-source-permission-resources :initform nil)
    ;; the cache (internal)
    (cached-tools :initform nil :accessor %cached-tools)
    (cached-generation :initform nil :accessor %cached-generation)
    (lock :initform (bt2:make-lock :name "mcp-tool-source") :reader %source-lock)))
 
 (defun make-mcp-tool-source (peer &key (cache-tools t) (tool-error-behavior :retry)
-                                    process-tool-call timeout list-timeout)
+                                    process-tool-call timeout list-timeout
+                                    permission-resources)
   (unless (member tool-error-behavior +tool-error-behaviors+)
     (error 'type-error :datum tool-error-behavior
                        :expected-type `(member ,@+tool-error-behaviors+)))
   (make-instance 'mcp-tool-source :peer peer :cache-tools cache-tools
                                   :tool-error-behavior tool-error-behavior
                                   :process-tool-call process-tool-call
-                                  :timeout timeout :list-timeout list-timeout))
+                                  :timeout timeout :list-timeout list-timeout
+                                  :permission-resources permission-resources))
+
+(defmethod tool-permission-resources ((source mcp-tool-source) name arguments
+                                      &key context)
+  (declare (ignore context))
+  (let ((fn (mcp-tool-source-permission-resources source))
+        (table (handler-case (decode-tool-arguments arguments)
+                 (tool-input-error () nil))))
+    (or (and fn table (funcall fn name table))
+        (list "*"))))
 
 ;;; Peers: an MCP-CLIENT (requests, :TIMEOUT, a tools generation) or an
 ;;; in-process MCP-SERVER (no keys, no change signal: read every time).

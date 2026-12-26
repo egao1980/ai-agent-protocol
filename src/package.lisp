@@ -309,6 +309,9 @@
    #:agent-content-flagged-findings
    #:agent-content-flagged-decision
    #:redact
-   #:continue-anyway))
+   #:continue-anyway
+   #:permission-resources-missing
+   #:permission-resources-missing-tool
+   #:permission-resources-missing-rule))
 
 (in-package #:ai-agent-protocol)

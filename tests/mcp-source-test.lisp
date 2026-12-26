@@ -129,6 +129,18 @@
       (ok (hash-table-p (ai-agent-protocol/mcp:mcp-tool-source-output-schema src "echo")))
       (ok (null (ai-agent-protocol/mcp:mcp-tool-source-output-schema src "multi"))))))
 
+(deftest mcp-source-permission-resources
+  (flet ((resources (reporter arguments)
+           (tool-permission-resources
+            (ai-agent-protocol/mcp:make-mcp-tool-source nil :permission-resources reporter)
+            "read" arguments))
+         (path (name arguments)
+           (list (format nil "~a:~a" name (gethash "path" arguments)))))
+    (ok (equal '("*") (resources nil "{\"path\":\"a\"}")))
+    (ok (equal '("read:a") (resources #'path "{\"path\":\"a\"}")))
+    (ok (equal '("*") (resources #'path "not json")) "unreadable arguments may touch anything")
+    (ok (equal '("*") (resources (constantly nil) "{}")))))
+
 (deftest mcp-source-caches-the-list
   (with-fixtures ((server fake-mcp-server) (client fake-mcp-client))
     (let ((src (ai-agent-protocol/mcp:make-mcp-tool-source client)))

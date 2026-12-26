@@ -24,6 +24,7 @@
            #:mcp-tool-run-error
            #:mcp-tool-run-error-name
            #:mcp-tool-run-error-result
-           #:+tool-error-behaviors+))
+           #:+tool-error-behaviors+
+           #:mcp-tool-source-permission-resources))
 
 (in-package #:ai-agent-protocol/mcp)
