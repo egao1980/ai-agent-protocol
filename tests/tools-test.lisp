@@ -104,8 +104,9 @@
   (ok (equal 1 (gethash "a" (decode-tool-arguments "{\"a\":1}"))))
   (dolist (wrong '("[1,2]" "nope" 12 (:query "x")))
     (ok (signals (decode-tool-arguments wrong) 'tool-input-error)))
+  ;; No backend selected: json-protocol's built-in one reads them.
   (let ((json-protocol:*json-backend* nil))
-    (ok (signals (decode-tool-arguments "{\"a\":1}") 'tool-unavailable))))
+    (ok (equal 1 (gethash "a" (decode-tool-arguments "{\"a\":1}"))))))
 
 (defclass %clock-source (sync-tool-source) ())
 
