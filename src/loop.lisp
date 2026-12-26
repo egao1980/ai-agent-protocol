@@ -331,10 +331,46 @@ Rich entries whose tool turn is gone are pruned first (#43)."
     (format nil "Unknown tool ~s. Call only the tools you were given~@[: ~{~a~^, ~}~]."
             name (subseq names 0 (min 40 (length names))))))
 
-(defun %classify (run call)
+(defun %find-route (run name)
+  "Where a call of NAME goes: (:source S :executable-p E), or (:unknown-text TEXT)
+when no source has it. Reads the sources' tool lists, which can be a request
+(MCP): call it off the loop."
+  (let ((source (%find-source run name)))
+    (if source
+        (list :source source
+              :executable-p (tool-executable-p source name
+                                               :context (%run-tool-context run)))
+        (list :unknown-text (%unknown-tool-text run name)))))
+
+(defun %response-routes (run response)
+  "The %FIND-ROUTE of every tool RESPONSE calls, as an alist by name. Runs on the
+generate's worker, so the loop classifies the calls without waiting for a list
+(#106). An error is kept as the route: it fails the run, it is no reason to
+ask the model again."
+  (let ((names (remove-duplicates
+                (mapcar #'llm-tool-call-part-name
+                        (remove-if-not #'llm-tool-call-part-p
+                                       (%coalesce-parts
+                                        (copy-list (llm-response-parts response)))))
+                :test #'equal)))
+    (mapcar (lambda (name)
+              (cons name (handler-case (%find-route run name)
+                           (error (e) (list :error e)))))
+            names)))
+
+(defun %route (run name routes)
+  "NAME's route in ROUTES. Signals the error that finding it met."
+  (let* ((entry (assoc name routes :test #'equal))
+         (route (if entry (cdr entry) (%find-route run name)))
+         (failure (getf route :error)))
+    (when failure (error failure))
+    route))
+
+(defun %classify (run call routes)
   (let* ((name (llm-tool-call-part-name call))
          (args (or (llm-tool-call-part-arguments call) "{}"))
-         (source (%find-source run name))
+         (route (%route run name routes))
+         (source (getf route :source))
          (inv (make-agent-invocation
                :id (llm-tool-call-part-id call) ; NIL → MAKE-AGENT-INVOCATION picks one
                :name name :arguments args :source source)))
@@ -362,9 +398,9 @@ Rich entries whose tool turn is gone are pruned first (#43)."
          (when (eq act :skip)
            (setf (agent-invocation-status inv) :error
                  (agent-invocation-error-p inv) t
-                 (agent-invocation-result inv) (%unknown-tool-text run name)))))
+                 (agent-invocation-result inv) (getf route :unknown-text)))))
       ((%permission-denied-p run inv source :initial))
-      ((not (tool-executable-p source name :context (%run-tool-context run)))
+      ((not (getf route :executable-p))
        (setf (agent-invocation-status inv) :deferred))
       ((agent-approve-p (agent-run-agent run) source name args
                         :context (%permission-context run))
@@ -641,7 +677,7 @@ nothing of the old agent's step runs later (#71)."
                            Call it again if it is still needed." to))
         (%emit-invocation run inv)))))
 
-(defun %on-generate (run response callback error-callback)
+(defun %on-generate (run response routes callback error-callback)
   (when (%check-canceled run callback)
     (return-from %on-generate))
   ;; 0.16.0 rule 4a: a cut-off tool call → drop RESPONSE before commit
@@ -668,9 +704,9 @@ nothing of the old agent's step runs later (#71)."
                                    callback error-callback))
       (t
        (let* ((cut (and (eq reason :length) (car (last calls))))
-              (invs (append (mapcar (lambda (c) (%classify run c))
+              (invs (append (mapcar (lambda (c) (%classify run c routes))
                                     (if cut (butlast calls) calls))
-                            (and cut (list (%truncated-invocation run cut))))))
+                            (and cut (list (%truncated-invocation run cut routes))))))
          (setf (agent-run-invocations run)
                (append (agent-run-invocations run) invs))
          (let ((handoff (find :handoff invs :key #'agent-invocation-status)))
@@ -731,108 +767,134 @@ is still live, NIL means the run already finished and the arrival is dropped."
               (settle (setf done t) (unpark) t)
               (t t))))))
 
+(defun %request-response (run turns choice llm-settings emit-part)
+  "Ask the backend for this step's response: streamed, or all at once when it
+cannot stream. EMIT-PART gets each part. Runs on a worker."
+  (let ((backend (%backend run))
+        (keys (list :model (%run-model run)
+                    :settings llm-settings
+                    :tools (collect-run-tools (agent-run-agent run)
+                                              :context (%run-tool-context run)
+                                              :extra (agent-run-extra run))
+                    :tool-choice choice)))
+    (handler-case
+        (apply #'stream-generate backend turns :on-part emit-part keys)
+      (llm-unsupported ()
+        (let ((response (apply #'generate backend turns keys)))
+          (mapc emit-part (llm-response-parts response))
+          response)))))
+
+(defun %generate-failed (run key c callback error-callback)
+  "This step's generate failed with C: offer the AGENT-GENERATE-ERROR restarts,
+then recover or fail the run."
+  (let* ((compact-instructions nil)
+         (supplied nil)
+         (act (restart-case
+                  (progn
+                    (signal 'agent-generate-error
+                            :run run
+                            :step (agent-run-step run)
+                            :cause c
+                            :message (princ-to-string c))
+                    :fail)
+                (retry ()
+                  :report "Retry GENERATE"
+                  (progn :retry))
+                (compact-and-retry (&optional instructions)
+                  ;; 0.18.0 (#47): offered when the run has a compactor.
+                  :report "Compact the run's turns, then retry GENERATE"
+                  :test (lambda (condition)
+                          (declare (ignore condition))
+                          (%compactor run))
+                  :interactive (lambda ()
+                                 (format *query-io* "Summary instructions (empty for none): ")
+                                 (force-output *query-io*)
+                                 (let ((line (read-line *query-io* nil "")))
+                                   (and (plusp (length line)) (list line))))
+                  (check-type instructions (or null string))
+                  (setf compact-instructions instructions)
+                  :compact)
+                (use-value (response)
+                  :report "Use a supplied LLM-RESPONSE"
+                  (setf supplied response)
+                  :used)
+                (abort ()
+                  :report "Fail the generate step"
+                  (progn :fail)))))
+    (ecase act
+      (:retry
+       (%discard-in-flight run)
+       (%do-generate run callback error-callback))
+      (:compact
+       (%compact-and-retry run c compact-instructions callback error-callback))
+      (:used
+       (%await-response run key
+                        (lambda (emit-part)
+                          (declare (ignore emit-part))
+                          supplied)
+                        callback error-callback))
+      (:fail
+       (%recover-generate run c callback error-callback)))))
+
+(defun %await-response (run key produce callback error-callback &key journaled)
+  "Call PRODUCE on a worker for this step's response and go on with it on the
+loop, while the run waits (%PARK-GENERATE-WAIT). PRODUCE gets a function to pass
+each streamed part to. The worker also finds the sources of the tools the
+response calls. The response is journaled under KEY unless JOURNALED."
+  (multiple-value-bind (eb el) (%event-context)
+    (let* ((live (%park-generate-wait run callback eb el))
+           (part-arrived (%on-run run
+                                  (lambda (part)
+                                    ;; Parts of a canceled step are dropped.
+                                    (when (funcall live)
+                                      (%append-in-flight-part run part)
+                                      (%emit run :part part))))))
+      (%off-loop
+       (lambda ()
+         (let ((response (funcall produce
+                                  (lambda (part)
+                                    ;; Capture EB/EL — worker has no *event-loop* binding.
+                                    (event:wake-call
+                                     eb el
+                                     (%in-context
+                                      (lambda () (funcall part-arrived part))))))))
+           (cons response (%response-routes run response))))
+       (%on-run run
+                (lambda (result)
+                  (destructuring-bind (response . routes) result
+                    ;; A late response of a canceled step is dropped.
+                    (when (funcall live t)
+                      (unless journaled
+                        (%durable-record-step run "generate" (%response-plist response)
+                                              :idempotency-key key))
+                      (%on-generate run response routes callback error-callback)))))
+       (%on-run run
+                (lambda (c)
+                  (when (and (funcall live t)
+                             ;; A canceled run whose request failed (the cancel
+                             ;; may be why) finishes :canceled, not as a failure.
+                             (not (%check-canceled run callback)))
+                    (%generate-failed run key c callback error-callback))))))))
+
 (defun %do-generate (run callback error-callback)
   (let ((key (%generate-step-key run)))
     (multiple-value-bind (hit plist)
         (%durable-step-replayed run "generate" :idempotency-key key)
-      (when hit
-        (%on-generate run (%plist-response plist) callback error-callback)
-        (return-from %do-generate)))
-    (let ((choice (%tool-choice run))
-          ;; On the loop, before the worker starts: rich tool output's :user turns.
-          (turns (%generate-turns run))
-          ;; 0.16.0 rule 4a: a copy with raised max tokens on a length retry.
-          (llm-settings (%step-llm-settings run)))
-      (multiple-value-bind (eb el) (%event-context)
-        (let ((live (%park-generate-wait run callback eb el)))
-          (let ((part-arrived (%on-run run (lambda (part)
-                                             ;; Parts of a canceled step are dropped.
-                                             (when (funcall live) (%append-in-flight-part run part) (%emit run :part part))))))
-            (%off-loop
-             (lambda ()
-               (flet ((emit-part (part)
-                        ;; Capture EB/EL — worker has no *event-loop* binding.
-                        (event:wake-call eb el (%in-context
-                                                (lambda () (funcall part-arrived part))))))
-                 (handler-case
-                     (stream-generate (%backend run)
-                                      turns
-                                      :model (%run-model run)
-                                      :settings llm-settings
-                                      :tools (collect-run-tools (agent-run-agent run)
-                                                                :context (%run-tool-context run)
-                                                                :extra (agent-run-extra run))
-                                      :tool-choice choice
-                                      :on-part #'emit-part)
-                   (llm-unsupported ()
-                     (let ((response (generate (%backend run)
-                                               turns
-                                               :model (%run-model run)
-                                               :settings llm-settings
-                                               :tools (collect-run-tools (agent-run-agent run)
-                                                                         :context (%run-tool-context run)
-                                                                         :extra (agent-run-extra run))
-                                               :tool-choice choice)))
-                       (dolist (part (llm-response-parts response))
-                         (emit-part part))
-                       response)))))
-             (%on-run run
-                      (lambda (response)
-                        ;; A late response of a canceled step is dropped.
-                        (when (funcall live t)
-                          (%durable-record-step run "generate" (%response-plist response)
-                                                :idempotency-key key)
-                          (%on-generate run response callback error-callback))))
-             (%on-run run
-                      (lambda (c)
-                        (when (and (funcall live t)
-                                   ;; A canceled run whose request failed (the cancel
-                                   ;; may be why) finishes :canceled, not as a failure.
-                                   (not (%check-canceled run callback)))
-                          (let* ((compact-instructions nil)
-                                 (act (restart-case
-                                          (progn
-                                            (signal 'agent-generate-error
-                                                    :run run
-                                                    :step (agent-run-step run)
-                                                    :cause c
-                                                    :message (princ-to-string c))
-                                            :fail)
-                                        (retry ()
-                                          :report "Retry GENERATE"
-                                          (progn :retry))
-                                        (compact-and-retry (&optional instructions)
-                                          ;; 0.18.0 (#47): offered when the run has a compactor.
-                                          :report "Compact the run's turns, then retry GENERATE"
-                                          :test (lambda (condition)
-                                                  (declare (ignore condition))
-                                                  (%compactor run))
-                                          :interactive (lambda ()
-                                                         (format *query-io* "Summary instructions (empty for none): ")
-                                                         (force-output *query-io*)
-                                                         (let ((line (read-line *query-io* nil "")))
-                                                           (and (plusp (length line)) (list line))))
-                                          (check-type instructions (or null string))
-                                          (setf compact-instructions instructions)
-                                          :compact)
-                                        (use-value (response)
-                                          :report "Use a supplied LLM-RESPONSE"
-                                          (%durable-record-step run "generate"
-                                                                (%response-plist response)
-                                                                :idempotency-key key)
-                                          (%on-generate run response callback error-callback)
-                                          :used)
-                                        (abort ()
-                                          :report "Fail the generate step"
-                                          (progn :fail)))))
-                            (cond
-                              ((eq act :retry)
-                               (%discard-in-flight run)
-                               (%do-generate run callback error-callback))
-                              ((eq act :compact)
-                               (%compact-and-retry run c compact-instructions callback error-callback))
-                              ((eq act :fail)
-                               (%recover-generate run c callback error-callback))))))))))))))
+      (if hit
+          (%await-response run key
+                           (lambda (emit-part)
+                             (declare (ignore emit-part))
+                             (%plist-response plist))
+                           callback error-callback :journaled t)
+          (let ((choice (%tool-choice run))
+                ;; On the loop, before the worker starts: rich tool output's :user turns.
+                (turns (%generate-turns run))
+                ;; 0.16.0 rule 4a: a copy with raised max tokens on a length retry.
+                (llm-settings (%step-llm-settings run)))
+            (%await-response run key
+                             (lambda (emit-part)
+                               (%request-response run turns choice llm-settings emit-part))
+                             callback error-callback))))))
 
 (defun %discard-in-flight (run)
   "Drop the partial assistant turn a failed streaming step left behind."

@@ -354,3 +354,76 @@ RESPONSES."
         (ok (equal "echo: q" (agent-invocation-result
                               (first (agent-run-invocations again))))
             "the cancel is not journaled as the tool's result")))))
+
+;;; --- #106: finding the source of a call does not block the event loop ---
+
+(defclass listing-probe ()
+  ((threads :initform '() :accessor listing-probe-threads))
+  (:documentation "A tool source with one tool, look, that notes the threads its
+listing is read on (an MCP source makes a request there)."))
+
+(defmethod list-agent-tools ((source listing-probe) &key context)
+  (declare (ignore context))
+  (push (bt:current-thread) (listing-probe-threads source))
+  (list (make-llm-tool :name "look" :description "d")))
+
+(defmethod tool-executable-p ((source listing-probe) name &key context)
+  (declare (ignore context))
+  (push (bt:current-thread) (listing-probe-threads source))
+  (equal name "look"))
+
+(defmethod invoke-tool-async ((source listing-probe) name arguments
+                              &key context callback error-callback)
+  (declare (ignore name arguments context error-callback))
+  (funcall callback "seen")
+  nil)
+
+(deftest routing-a-tool-call-stays-off-the-loop
+  (with-agent-loop
+    (let* ((probe (make-instance 'listing-probe))
+           (journal (task-protocol:make-in-memory-journal))
+           (agent (make-ai-agent
+                   :name "x"
+                   :backend (make-mock-llm-backend
+                             :handler (%scripted (%call "c1" "look" "{}")
+                                                 (%call "c2" "no-such-tool" "{}")
+                                                 (%resp "done")))
+                   :tools (list probe)
+                   :settings (make-agent-settings :timeout 10))))
+      (flet ((check (run what)
+               (testing what
+                 (ok (eq :stop (agent-run-finish-reason run)))
+                 (ok (equal "seen" (agent-invocation-result
+                                    (first (agent-run-invocations run)))))
+                 (ok (search "look" (agent-invocation-result
+                                     (second (agent-run-invocations run))))
+                     "an unknown name gets the list of tools")
+                 (ok (listing-probe-threads probe))
+                 (ok (not (member (bt:current-thread) (listing-probe-threads probe)))))
+               (setf (listing-probe-threads probe) '())))
+        (check (run-ai-agent agent "hi" :durability (%dur journal "route")) "live")
+        (check (run-ai-agent agent "hi" :durability (%dur journal "route")) "replayed")))))
+
+(define-condition listing-broken (error) ())
+
+(defclass broken-after-the-first-listing (listing-probe) ())
+
+(defmethod list-agent-tools :after ((source broken-after-the-first-listing) &key context)
+  (declare (ignore context))
+  (when (rest (listing-probe-threads source))
+    (error 'listing-broken)))
+
+(deftest a-failed-listing-while-routing-fails-the-run
+  (with-agent-loop
+    (let* ((calls 0)
+           (agent (make-ai-agent
+                   :name "x"
+                   :backend (make-mock-llm-backend
+                             :handler (lambda (b turns &key &allow-other-keys)
+                                        (declare (ignore b turns))
+                                        (incf calls)
+                                        (%call "c1" "look" "{}")))
+                   :tools (list (make-instance 'broken-after-the-first-listing))
+                   :settings (make-agent-settings :timeout 10))))
+      (ok (signals (run-ai-agent agent "hi") 'listing-broken))
+      (ok (= 1 calls) "the model's answer is not asked for again"))))
