@@ -267,6 +267,17 @@
    #:retry
    #:compact-and-retry
    #:agent-invocation-permission-resources
-   #:observe-agent-run))
+   #:observe-agent-run
+   #:coerce-agent-durability
+   #:durable-step-replayed
+   #:record-durable-step
+   #:durable-wait-input
+   #:durable-step-recorded
+   #:durable-recorded-steps
+   #:durable-state-version
+   #:agent-run-rich-output-count
+   #:agent-event-kinds
+   #:agent-event-kind-payload
+   #:agent-event-kind-documentation))
 
 (in-package #:ai-agent-protocol)

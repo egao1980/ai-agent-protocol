@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.26.0**.
+Version **0.27.0**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -16,13 +16,13 @@ MCP    ── call  ───┘
 
 **Core has zero MCP/A2A/AG-UI/task-protocol/telemetry-protocol deps.** Optional systems: `ai-agent-protocol/mcp`, `/ag-ui`, `/a2a`, `/durability`, `/telemetry`.
 
-`on-event` kinds (keywords + llm/agent objects): `:started` `:step` `:part` `:response` `:invocation` `:handoff` `:finished`, plus `:retry` `:compacted` `:wrap-up` `:permission` `:subagent` `:waiting` `:inbox` `:undelivered`. `%do-generate` uses `stream-generate` (`:on-part` hops onto the event loop). `run-ai-agent-async` also takes `:on-part`. `ai-agent-protocol/ag-ui` is the streaming encoder to AG-UI events (`*ag-ui-emit*`).
+`on-event` kinds (keywords + llm/agent objects): `:started` `:step` `:part` `:response` `:invocation` `:handoff` `:finished`, plus `:retry` `:compacted` `:wrap-up` `:continuation` `:truncated` `:instructions` `:permission` `:subagent` `:waiting` `:inbox` `:undelivered`. `observe-agent-run` also gets `:permission-decision`. `(agent-event-kinds)` lists them; `agent-event-kind-payload` and `agent-event-kind-documentation` describe one (0.27.0, #92). `%do-generate` uses `stream-generate` (`:on-part` hops onto the event loop). `run-ai-agent-async` also takes `:on-part`. `ai-agent-protocol/ag-ui` is the streaming encoder to AG-UI events (`*ag-ui-emit*`).
 
 Primitive = callback + cancel token (http `send-async` shape). No Blackbird in the protocol. Sync `run-ai-agent` awaits on the bound `event-protocol` loop. Sync `generate` / tool handlers run **off-loop** so they must not nest `event:run`.
 
 Context across hops (0.20.0): symbols in `*propagated-specials*` are captured where work is scheduled (onto the loop, a worker, a timer or waiter) and rebound where it runs. `*off-loop-specials*` still applies to worker thunks only.
 
-`ai-agent-protocol/telemetry` (0.3.2) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
+`ai-agent-protocol/telemetry` (0.3.3) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
 
 Each run creates one `invoke_agent` span. Model calls and tools appear as child spans in the same trace. Subagent and agent-as-tool runs start under `execute_tool`.
 
@@ -163,6 +163,13 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
   - A denial in an AG-UI resume is sent on the resumed stream (#104).
   - `continue-ai-agent-async` is a generic function. With `/telemetry` each continuation is its own `invoke_agent` span with the same `gen_ai.conversation.id` (#105).
   - The source of a tool call is looked up on a worker, so an MCP listing no longer blocks the event loop (#106).
+- **Logging** (0.27.0, #107). The core writes one [log-protocol](https://github.com/egao1980/log-protocol) line per major branch, with the run's session and step.
+  - `info`: run started, resumed, continued, finished with its reason.
+  - `warn`: a model call retried or given up, a compaction on overflow, a failed tool, a failed or lost subagent, a failed run, an await timeout.
+  - No tool arguments, results or error texts. Without a configured backend the lines go to standard error; `(stack-log:set-level :warn)` keeps only the problems.
+- **Event kinds are methods** (0.27.0, #92). `ag-ui:encode-agent-event` is a generic function, and `/telemetry` specializes `observe-agent-run` per kind. A test in each walks `(agent-event-kinds)`.
+- **Durability generics** (0.27.0, #90). The core owns `coerce-agent-durability`, `durable-step-replayed`, `record-durable-step`, `durable-wait-input`, `durable-step-recorded`, `durable-recorded-steps` and `durable-state-version`; `/durability` specializes them and exports the same symbols. `json-protocol` is a declared dependency.
+- `agent-run-rich-output-count` says how many rich tool outputs (images, files) a run holds to send again (0.27.0, #69).
 
 ```lisp
 (let ((store (make-in-memory-permission-rule-store)))

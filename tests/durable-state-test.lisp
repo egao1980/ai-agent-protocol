@@ -115,7 +115,7 @@
 
 (deftest durable-instructions-round-trip
   (with-agent-loop
-    (with-instr-project (root)
+    (with-fixture (root instr-project)
       (let* ((box (list nil))
              (agent (%instr-agent
                      (%scripted-backend '(("read" . "{\"path\": \"src/a.lisp\"}")
@@ -163,7 +163,7 @@
 
 (deftest durable-legacy-journal-still-replays
   (with-agent-loop
-    (with-instr-project (root)
+    (with-fixture (root instr-project)
       (let* ((box (list nil))
              (agent (%instr-agent
                      (%scripted-backend '(("read" . "{\"path\": \"src/a.lisp\"}") "done") box)

@@ -103,6 +103,7 @@ empty text, as it always did."
                                     :status (agent-invocation-status inv)))
                             (agent-run-pending run)))))
   (setf (agent-run-finish-reason run) reason)
+  (%log-run run :info "agent run finished" :reason reason)
   (when (%terminal-finish-p reason)
     (%remember-run run)
     ;; Steering posted during the last step was not delivered: say so. It
@@ -268,6 +269,11 @@ classifying, approval): the permission context, with :RUN (#42)."
           (setf (gethash turn live) t))
         (setf (%agent-run-rich-tool-turns run)
               (remove-if-not (lambda (cell) (gethash (car cell) live)) rich))))))
+
+(defun agent-run-rich-output-count (run)
+  "How many rich tool outputs (images, files) RUN holds to send again with each
+step. A compaction that drops their turns frees them."
+  (length (%agent-run-rich-tool-turns run)))
 
 (defun %rich-output-turn (invs)
   "One :user turn: per invocation of INVS, in order, a text part
@@ -608,6 +614,9 @@ outcome, then call DONE, or FAIL with C when it fails the run."
                  :report "Fail the run with the tool error"
                  (progn :fail)))))
     (unless (eq act :used)
+      (%log-run run :warn "tool failed"
+                    :tool (agent-invocation-name inv) :call (agent-invocation-id inv)
+                    :kind (tool-failure-kind c) :error (type-of c))
       (%record-tool-failure run inv c))
     ;; A failure of the run is shown to observers, not journaled: a resumed run
     ;; calls the tool again.
@@ -930,42 +939,49 @@ not compact it a second time."
                   :reason (if (typep c 'llm-context-overflow) :overflow :manual)
                   :instructions instructions))
 
+(defun %give-up-generate (run c error-callback)
+  (%log-run run :warn "model call failed, giving up" :error c)
+  (funcall error-callback c))
+
 (defun %recover-generate (run c callback error-callback)
   "No handler recovered generate failure C. Compact once on context overflow;
 retry what the retry policy covers after its delay (on the loop, without
 blocking it); otherwise fail the run."
-  (let ((step (agent-run-step run)))
+  (let ((step (agent-run-step run))
+        (attempt (agent-run-generate-attempt run)))
     (cond
       ((and (typep c 'llm-context-overflow)
             (%compactor run)
             (not (eql (agent-run-compacted-step run) step)))
        (setf (agent-run-compacted-step run) step)
        (%discard-in-flight run)
-       (%emit run :retry (%retry-payload :context-overflow c
-                                         (agent-run-generate-attempt run) 0))
+       (%log-run run :warn "prompt too long, compacting" :attempt attempt)
+       (%emit run :retry (%retry-payload :context-overflow c attempt 0))
        (%maybe-compact run
                        (lambda (did)
                          (if did
                              (%generate-with-instructions run callback error-callback)
-                             (funcall error-callback c)))
+                             (%give-up-generate run c error-callback)))
                        error-callback
                        :force t :reason :overflow))
       (t
        (let* ((policy (%extra run :retry-policy *retry-policy*))
-              (attempt (agent-run-generate-attempt run))
+              (class (llm-retry-class c))
               (delay (retry-delay policy c attempt)))
-         (if (null delay)
-             (funcall error-callback c)
-             (progn
-               (setf (agent-run-generate-attempt run) (1+ attempt))
-               (%discard-in-flight run)
-               ;; 0.16.0 rule 1: park the wait first, so a cancel — even one
-               ;; made from inside the :retry emit — ends it at once.
-               (%backoff run delay
-                         (lambda () (%do-generate run callback error-callback))
-                         callback)
-               (%emit run :retry (%retry-payload (llm-retry-class c) c attempt
-                                                 delay policy)))))))))
+         (cond
+           ((null delay)
+            (%give-up-generate run c error-callback))
+           (t
+            (setf (agent-run-generate-attempt run) (1+ attempt))
+            (%discard-in-flight run)
+            (%log-run run :warn "model call failed, retrying"
+                          :class class :attempt attempt :delay delay :error c)
+            ;; 0.16.0 rule 1: park the wait first, so a cancel — even one
+            ;; made from inside the :retry emit — ends it at once.
+            (%backoff run delay
+                      (lambda () (%do-generate run callback error-callback))
+                      callback)
+            (%emit run :retry (%retry-payload class c attempt delay policy)))))))))
 
 ;;; --- agent-side compaction -------------------------------------------------
 ;;; Settings extra :compaction is a conversation memory (e.g. summary-memory);
@@ -1158,7 +1174,7 @@ USE-VALUE to a handler bound around the loop.)"
          (handle (make-instance 'agent-run-handle))
          (extra (copy-list tools))
          (sid (%agent-session agent nil session))
-         (dur (%coerce-durability durability))
+         (dur (coerce-agent-durability durability))
          (run (make-agent-run
                :agent agent
                :turns (prepare-agent-turns agent turns
@@ -1179,7 +1195,9 @@ USE-VALUE to a handler bound around the loop.)"
     (%init-journal-state run)
     (multiple-value-bind (ok err)
         (%begin-drive run callback error-callback)
-      (%call-driving (%agent-run-drive run) (lambda () (%emit run :started run)))
+      (%call-driving (%agent-run-drive run) (lambda ()
+                                              (%log-run run :info "agent run started" :agent (ai-agent-name agent))
+                                              (%emit run :started run)))
       (%call-on-loop (%on-run run (lambda () (%tick-run run ok err)))))
     handle))
 
@@ -1191,8 +1209,9 @@ USE-VALUE to a handler bound around the loop.)"
   (when on-part
     (setf (agent-run-on-part run) on-part))
   (when durability
-    (setf (agent-run-durability run) (%coerce-durability durability))
+    (setf (agent-run-durability run) (coerce-agent-durability durability))
     (%init-journal-state run))
+  (%log-run run :info "agent run resumed")
   (setf (agent-run-finish-reason run) nil)
   (let ((ready (remove-if-not (lambda (i)
                                 (eq (agent-invocation-status i) :approved))

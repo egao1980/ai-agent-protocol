@@ -631,76 +631,95 @@ REDACT-TOOL-CONTENT, or NIL to store content unredacted.")
          (and tasks (format nil "~{~a~^, ~}"
                             (mapcar #'subagent-task-name tasks))))))
 
-(defun %handle-run-event (state run kind payload)
-  (case kind
-    (:started
-     (when run
-       (when (null (%state-run state))
-         (%register-run-state state run))
-       (let ((conversation (agent-run-session run)))
-         (when conversation
-           (set-span-attribute
-            (%state-backend state) (%state-span state)
-            telemetry-protocol:+gen-ai-conversation-id+
-            (if (stringp conversation)
-                conversation
-                (princ-to-string conversation)))))))
-    (:step
-     (setf (%state-step state) payload)
-     (set-span-attribute (%state-backend state) (%state-span state)
-                         +gen-ai-agent-step+ payload))
-    (:response (%record-response state run payload))
-    (:invocation (%handle-invocation-event state run payload))
-    (:permission (%handle-permission-event state payload))
-    (:permission-decision (%handle-permission-decision state payload))
-    (:retry
-     (%record-run-event
-      state "retry"
-      (list "ai_agent.retry.reason" (%keyword-string (getf payload :reason))
-            "ai_agent.retry.attempt" (getf payload :attempt)
-            "ai_agent.retry.delay" (getf payload :delay)
-            "ai_agent.retry.max_attempts" (getf payload :max-attempts)
-            "ai_agent.retry.status" (getf payload :status)
-            "ai_agent.retry.retry_after" (getf payload :retry-after)
-            "ai_agent.retry.condition" (%condition-name (getf payload :condition)))))
-    (:compacted
-     (%record-run-event
-      state "compacted"
-      (list "ai_agent.compacted.reason" (%keyword-string (getf payload :reason))
-            "ai_agent.compacted.before" (getf payload :before)
-            "ai_agent.compacted.after" (getf payload :after)
-            "ai_agent.compacted.keep" (getf payload :keep)
-            "ai_agent.compacted.tokens_before" (getf payload :tokens-before))))
-    (:wrap-up
-     (%record-run-event state "wrap-up"
-                        (list "ai_agent.step" payload)))
-    (:handoff (%handle-handoff state payload))
-    (:subagent (%handle-subagent state payload))
-    (:waiting (%handle-waiting state payload))
-    (:inbox
-     (%record-run-event state "inbox"
-                        (list "ai_agent.turns.count" (length payload))))
-    (:undelivered
-     (%record-run-event state "undelivered"
-                        (list "ai_agent.turns.count" (length payload))))
-    (:finished (%handle-finished state run payload))
-    (:part nil)
-    (otherwise nil)))
-
 ;;; --- public hook method -----------------------------------------------------
 
-(defmethod observe-agent-run ((run agent-run) kind payload)
-  (let ((state (%lookup-run-state run)))
-    (when (and (null state) *current-run-state*)
-      (let ((current *current-run-state*))
-        (when (or (null (%state-run current))
-                  (eq (%state-run current) run))
-          (unless (eq (%state-run current) run)
-            (%register-run-state current run))
-          (setf state current))))
-    (when (and state (not (%state-ended-p state)))
-      (%handle-run-event state run kind payload))
-    nil))
+(defun %live-run-state (run)
+  "RUN's state while its span is open, or NIL. The first event of a run gives it
+the state its caller started."
+  (let ((state (%lookup-run-state run))
+        (current *current-run-state*))
+    (when (and (null state)
+               current
+               (or (null (%state-run current)) (eq (%state-run current) run)))
+      (unless (eq (%state-run current) run)
+        (%register-run-state current run))
+      (setf state current))
+    (and state (not (%state-ended-p state)) state)))
+
+(defmacro %define-run-observer (kind (state run payload) &body body)
+  "The OBSERVE-AGENT-RUN method for KIND: BODY with STATE bound to the state of
+RUN's open span. Skipped when there is none."
+  `(defmethod observe-agent-run ((,run agent-run) (kind (eql ,kind)) ,payload)
+     (declare (ignorable ,payload))
+     (let ((,state (%live-run-state ,run)))
+       (when ,state
+         ,@body))
+     nil))
+
+(%define-run-observer :started (state run payload)
+                      (let ((conversation (agent-run-session run)))
+                        (when conversation
+                          (set-span-attribute (%state-backend state) (%state-span state)
+                                              telemetry-protocol:+gen-ai-conversation-id+
+                                              (princ-to-string conversation)))))
+
+(%define-run-observer :step (state run step)
+                      (setf (%state-step state) step)
+                      (set-span-attribute (%state-backend state) (%state-span state)
+                                          +gen-ai-agent-step+ step))
+
+(%define-run-observer :response (state run response)
+                      (%record-response state run response))
+
+(%define-run-observer :invocation (state run invocation)
+                      (%handle-invocation-event state run invocation))
+
+(%define-run-observer :permission (state run payload)
+                      (%handle-permission-event state payload))
+
+(%define-run-observer :permission-decision (state run payload)
+                      (%handle-permission-decision state payload))
+
+(%define-run-observer :retry (state run payload)
+                      (%record-run-event
+                       state "retry"
+                       (list "ai_agent.retry.reason" (%keyword-string (getf payload :reason))
+                             "ai_agent.retry.attempt" (getf payload :attempt)
+                             "ai_agent.retry.delay" (getf payload :delay)
+                             "ai_agent.retry.max_attempts" (getf payload :max-attempts)
+                             "ai_agent.retry.status" (getf payload :status)
+                             "ai_agent.retry.retry_after" (getf payload :retry-after)
+                             "ai_agent.retry.condition" (%condition-name (getf payload :condition)))))
+
+(%define-run-observer :compacted (state run payload)
+                      (%record-run-event
+                       state "compacted"
+                       (list "ai_agent.compacted.reason" (%keyword-string (getf payload :reason))
+                             "ai_agent.compacted.before" (getf payload :before)
+                             "ai_agent.compacted.after" (getf payload :after)
+                             "ai_agent.compacted.keep" (getf payload :keep)
+                             "ai_agent.compacted.tokens_before" (getf payload :tokens-before))))
+
+(%define-run-observer :wrap-up (state run step)
+                      (%record-run-event state "wrap-up" (list "ai_agent.step" step)))
+
+(%define-run-observer :handoff (state run specialist)
+                      (%handle-handoff state specialist))
+
+(%define-run-observer :subagent (state run payload)
+                      (%handle-subagent state payload))
+
+(%define-run-observer :waiting (state run tasks)
+                      (%handle-waiting state tasks))
+
+(%define-run-observer :inbox (state run turns)
+                      (%record-run-event state "inbox" (list "ai_agent.turns.count" (length turns))))
+
+(%define-run-observer :undelivered (state run turns)
+                      (%record-run-event state "undelivered" (list "ai_agent.turns.count" (length turns))))
+
+(%define-run-observer :finished (state run payload)
+                      (%handle-finished state run payload))
 
 ;;; --- callback/error handling around runs ------------------------------------
 

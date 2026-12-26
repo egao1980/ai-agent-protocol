@@ -10,19 +10,18 @@
                           :external-format :utf-8)
     (write-string text s)))
 
-(defmacro with-instr-project ((root) &body body)
-  `(let ((,root (uiop:ensure-directory-pathname
-                 (merge-pathnames (format nil "agent-instr-~a/" (random 1000000))
-                                  (uiop:temporary-directory)))))
-     (unwind-protect
-          (progn
-            (ensure-directories-exist ,root)
-            (setf ,root (truename ,root))
-            (%instr-write (merge-pathnames "AGENTS.md" ,root) "ROOT-RULES")
-            (%instr-write (merge-pathnames "src/AGENTS.md" ,root) "SRC-RULES")
-            (%instr-write (merge-pathnames "src/a.lisp" ,root) "(a)")
-            ,@body)
-       (uiop:delete-directory-tree ,root :validate t :if-does-not-exist :ignore))))
+(deffixture instr-project ()
+  "The root of a small project with AGENTS.md files, deleted afterwards."
+  (let ((root (uiop:ensure-directory-pathname
+               (merge-pathnames (format nil "agent-instr-~a/" (random 1000000))
+                                (uiop:temporary-directory)))))
+    (ensure-directories-exist root)
+    (setf root (truename root))
+    (%instr-write (merge-pathnames "AGENTS.md" root) "ROOT-RULES")
+    (%instr-write (merge-pathnames "src/AGENTS.md" root) "SRC-RULES")
+    (%instr-write (merge-pathnames "src/a.lisp" root) "(a)")
+    (yield root)
+    (uiop:delete-directory-tree root :validate t :if-does-not-exist :ignore)))
 
 (defun %instruction-turns (turns)
   (remove-if-not (lambda (turn)
@@ -63,7 +62,7 @@ BOX's car collects the turns each generate saw, oldest first."
 
 (deftest instructions-injected-before-next-generate
   (with-agent-loop
-    (with-instr-project (root)
+    (with-fixture (root instr-project)
       (let* ((box (list nil))
              (events (list nil))
              (agent (%instr-agent
@@ -94,7 +93,8 @@ BOX's car collects the turns each generate saw, oldest first."
 
 (deftest instructions-off-without-config
   (with-agent-loop
-    (with-instr-project (root)
+    (with-fixture (root instr-project)
+      (declare (ignore root))
       (let* ((box (list nil))
              (agent (%instr-agent
                      (%scripted-backend '(("read" . "{\"path\": \"src/a.lisp\"}") "done")
@@ -104,7 +104,7 @@ BOX's car collects the turns each generate saw, oldest first."
 
 (deftest instructions-via-steering-are-per-run
   (with-agent-loop
-    (with-instr-project (root)
+    (with-fixture (root instr-project)
       (let* ((disc (steer-protocol:make-instruction-discovery root))
              (box (list nil))
              (agent (%instr-agent
@@ -138,7 +138,7 @@ BOX's car collects the turns each generate saw, oldest first."
 
 (deftest instructions-re-injected-after-compaction
   (with-agent-loop
-    (with-instr-project (root)
+    (with-fixture (root instr-project)
       (let* ((box (list nil))
              (events (list nil))
              (mem (make-instance 'keep-last-compactor))
@@ -161,7 +161,7 @@ BOX's car collects the turns each generate saw, oldest first."
 
 (deftest instructions-change-re-injects
   (with-agent-loop
-    (with-instr-project (root)
+    (with-fixture (root instr-project)
       (let* ((box (list nil))
              (backend (%scripted-backend '(("read" . "{\"path\": \"src/a.lisp\"}")
                                            ("edit" . "{\"path\": \"src/a.lisp\"}")

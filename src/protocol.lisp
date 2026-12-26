@@ -187,61 +187,77 @@ that generate are dropped.")
   (:method ((run agent-run))
     (cancel-agent-run (agent-run-handle run))))
 
-(defun %durability-symbol (name)
-  (let ((pkg (find-package '#:ai-agent-protocol/durability)))
-    (and pkg (find-symbol name pkg))))
+(defgeneric coerce-agent-durability (durability)
+  (:documentation "What :DURABILITY gives a run: NIL for NIL. ai-agent-protocol/durability adds
+the method that takes a journal, a DURABLE-TASK, T or a plist; without it any
+other value is an AGENT-ERROR.")
+  (:method ((durability null)) nil))
 
-(defun %durability-fn (name)
-  (let ((sym (%durability-symbol name)))
-    (and sym (fboundp sym) sym)))
+(defmethod no-applicable-method ((gf (eql #'coerce-agent-durability)) &rest args)
+  (declare (ignore args))
+  (error 'agent-error
+         :message "load ai-agent-protocol/durability to use :durability"))
 
-(defun %coerce-durability (durability)
-  "Soft-load hook: :DURABILITY requires ai-agent-protocol/durability."
-  (cond
-    ((null durability) nil)
-    (t
-     (let ((fn (%durability-fn "COERCE-AGENT-DURABILITY")))
-       (unless fn
-         (error 'agent-error
-                :message "load ai-agent-protocol/durability to use :durability"))
-       (funcall fn durability)))))
+;;; The journal of a run. A run without durability has NIL here: nothing is
+;;; replayed or recorded. ai-agent-protocol/durability has the other methods (#90).
+
+(defgeneric durable-step-replayed (durability name &key idempotency-key)
+  (:documentation "If step NAME/IDEMPOTENCY-KEY is journaled, consume it: (values T result).")
+  (:method ((durability null) name &key idempotency-key)
+    (declare (ignore name idempotency-key))
+    (values nil nil)))
+
+(defgeneric record-durable-step (durability name result &key idempotency-key)
+  (:documentation "Journal RESULT as a completed step. → the recorded value.")
+  (:method ((durability null) name result &key idempotency-key)
+    (declare (ignore name idempotency-key))
+    result))
+
+(defgeneric durable-wait-input (durability &key prompt)
+  (:documentation "Journal once that the run waits for input.")
+  (:method ((durability null) &key prompt)
+    (declare (ignore prompt))
+    nil))
+
+(defgeneric durable-step-recorded (durability name &key idempotency-key)
+  (:documentation "(values T result) when NAME/IDEMPOTENCY-KEY is journaled. Does not consume it.")
+  (:method ((durability null) name &key idempotency-key)
+    (declare (ignore name idempotency-key))
+    (values nil nil)))
+
+(defgeneric durable-recorded-steps (durability name)
+  (:documentation "Results of the journaled steps called NAME, oldest first, as
+(idempotency-key . result).")
+  (:method ((durability null) name)
+    (declare (ignore name))
+    '()))
+
+(defgeneric durable-state-version (durability)
+  (:documentation "The version of the run state the journal carries, or NIL for none.")
+  (:method ((durability null)) nil))
+
+(defun %run-durability (run)
+  (and run (agent-run-durability run)))
 
 (defun %durable-step-replayed (run name &key idempotency-key)
-  (let ((d (and run (agent-run-durability run)))
-        (fn (%durability-fn "DURABLE-STEP-REPLAYED")))
-    (if (and d fn)
-        (funcall fn d name :idempotency-key idempotency-key)
-        (values nil nil))))
+  (durable-step-replayed (%run-durability run) name :idempotency-key idempotency-key))
 
 (defun %durable-record-step (run name result &key idempotency-key)
-  (let ((d (and run (agent-run-durability run)))
-        (fn (%durability-fn "RECORD-DURABLE-STEP")))
-    (when (and d fn)
-      (funcall fn d name result :idempotency-key idempotency-key))))
+  (record-durable-step (%run-durability run) name result
+                       :idempotency-key idempotency-key))
 
 (defun %durable-wait-input (run prompt)
-  (let ((d (and run (agent-run-durability run)))
-        (fn (%durability-fn "DURABLE-WAIT-INPUT")))
-    (when (and d fn)
-      (funcall fn d :prompt prompt))))
+  (durable-wait-input (%run-durability run) :prompt prompt))
 
 (defun %durable-peek (run name key)
   "(values T result) when NAME/KEY is journaled for RUN; does not consume."
-  (let ((d (and run (agent-run-durability run)))
-        (fn (%durability-fn "DURABLE-STEP-RECORDED")))
-    (if (and d fn)
-        (funcall fn d name :idempotency-key key)
-        (values nil nil))))
+  (durable-step-recorded (%run-durability run) name :idempotency-key key))
 
 (defun %durable-steps (run name)
-  (let ((d (and run (agent-run-durability run)))
-        (fn (%durability-fn "DURABLE-RECORDED-STEPS")))
-    (and d fn (funcall fn d name))))
+  (durable-recorded-steps (%run-durability run) name))
 
 (defun %durable-state-version (run)
-  (let ((d (and run (agent-run-durability run)))
-        (fn (%durability-fn "DURABLE-STATE-VERSION")))
-    (and d fn (funcall fn d))))
+  (durable-state-version (%run-durability run)))
 
 (defun %segment-key (run base)
   "Journal key BASE in RUN's current segment. Segment 0 (the first run) keeps

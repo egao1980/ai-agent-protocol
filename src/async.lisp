@@ -69,6 +69,13 @@ see *PROPAGATED-SPECIALS* as here."
                     :error-callback (%rebinding context error-callback)))
     nil))
 
+(defun %log-run (run level message &rest fields)
+  "One log line about RUN at LEVEL (:INFO or :WARN), with its session and step.
+No tool arguments, results or error texts of tools: they are the user's data."
+  (stack-log:with-context (:session (agent-run-session run) :step (agent-run-step run))
+    (apply (ecase level (:info #'stack-log:info) (:warn #'stack-log:warn))
+           message fields)))
+
 (defun %await (start-fn &key timeout)
   "Drive the bound loop until START-FN's callback/error-callback fires. After
 TIMEOUT seconds signal AGENT-TIMEOUT; a run START-FN started (it returned the
@@ -93,6 +100,7 @@ stop the loop under another await (#99)."
                    eb el timeout
                    :callback (lambda ()
                                (setf timer nil)
+                               (stack-log:warn "agent await timed out" :timeout timeout)
                                (finish nil (make-condition
                                             'agent-timeout
                                             :message "agent await timed out"))
@@ -104,14 +112,16 @@ stop the loop under another await (#99)."
 
 (defgeneric observe-agent-run (run kind payload)
   (:documentation "Extension point for optional instrumentation of a run.
-%EMIT calls it for every run event (KIND PAYLOAD as ON-EVENT), and permission
-checks call it with :PERMISSION-DECISION for the initial decision on each
-invocation. The default method does nothing.")
+%EMIT calls it for every run event (KIND PAYLOAD as ON-EVENT; AGENT-EVENT-KINDS
+lists them), and permission checks call it with :PERMISSION-DECISION for the
+initial decision on each invocation. Specialize KIND with EQL. The default
+method does nothing.")
   (:method (run kind payload)
     (declare (ignore run kind payload))
     nil))
 
 (defun %emit (run kind payload)
+  (%check-event-kind kind)
   (observe-agent-run run kind payload)
   (when (and (eq kind :part) (agent-run-on-part run))
     (funcall (agent-run-on-part run) payload))
@@ -147,6 +157,7 @@ failure takes RUN's background subagents with it."
                     (when callback (funcall callback value)))))
             (err (lambda (condition)
                    (when (settle)
+                     (%log-run run :warn "agent run failed" :error (type-of condition))
                      (setf (agent-run-waiter run) nil)
                      (%cancel-nested-agents run)
                      (%cancel-subagents run)

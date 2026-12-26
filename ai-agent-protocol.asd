@@ -1,12 +1,12 @@
 (defsystem "ai-agent-protocol"
-  :version "0.26.0"
+  :version "0.27.0"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "llm-protocol" "0.11.1") "event-protocol" "bordeaux-threads"
                (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
                ;; 0.21.0: call ids (UUIDv7), escaped prompt-tag attributes
-               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0"))
+               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") "json-protocol" (:version "log-protocol" "0.2.0"))
   :properties (:cl-repo
                (:ci (:with ("ai-agent-protocol/mcp"
                             "ai-agent-protocol/policy"
@@ -20,6 +20,7 @@
   :components ((:file "package")
                (:file "conditions")
                (:file "types")
+               (:file "events")
                (:file "async")
                (:file "protocol")
                ;; 0.15.0 (#37)
@@ -36,13 +37,14 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/mcp"
-  :version "0.4.3"
+  :version "0.4.4"
   :description "mcp-protocol tool source + sampling handler for ai-agent-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "ai-agent-protocol" "0.23.0") (:version "mcp-protocol" "0.9.0")
                (:version "llm-protocol" "0.14.0")
-               "bordeaux-threads")
+               "bordeaux-threads"
+               "json-protocol")
   :serial t
   :pathname "src/mcp"
   :components ((:file "package")
@@ -64,7 +66,7 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/ag-ui"
-  :version "0.3.3"
+  :version "0.3.4"
   :description "Streaming encoder from ai-agent on-event to AG-UI events"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -90,11 +92,11 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/durability"
-  :version "0.4.1"
+  :version "0.4.2"
   :description "task-protocol journal for ai-agent-protocol (:durability)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("ai-agent-protocol" (:version "task-protocol" "0.7.0"))
+  :depends-on ((:version "ai-agent-protocol" "0.27.0") (:version "task-protocol" "0.7.0"))
   :serial t
   :pathname "src/durability"
   :components ((:file "package")
@@ -102,7 +104,7 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/telemetry"
-  :version "0.3.2"
+  :version "0.3.3"
   :description "GenAI semconv spans per agent run and tool invocation, with the run audit trail"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -177,7 +179,9 @@
                (:file "invocation-resources-test")
                (:file "telemetry-audit-test")
                ;; 2026-12-25 review (#91, #97-#106)
-               (:file "run-failure-test"))
+               (:file "run-failure-test")
+               (:file "logging-test")
+               (:file "event-kinds-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

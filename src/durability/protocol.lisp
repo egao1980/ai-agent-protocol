@@ -34,11 +34,10 @@
     (setf (agent-durability-bound-p durability) t))
   durability)
 
-(defun coerce-agent-durability (x)
+(defmethod coerce-agent-durability (x)
   "Accept AGENT-DURABILITY, a journal, a DURABLE-TASK, T, or
    (:journal J :task T :task-id ID)."
   (cond
-    ((null x) nil)
     ((agent-durability-p x)
      (bind-agent-durability x))
     ((durable-task-p x)
@@ -80,7 +79,7 @@
         (record-durable-step durability name (funcall thunk)
                              :idempotency-key idempotency-key))))
 
-(defun durable-step-replayed (durability name &key idempotency-key)
+(defmethod durable-step-replayed ((durability agent-durability) name &key idempotency-key)
   "If NAME/KEY is already journaled, consume it and return (values T result)."
   (call-with-agent-durability
    durability
@@ -93,7 +92,7 @@
          (consume-recorded-step recorded)
          (values t (step-result recorded)))))))
 
-(defun record-durable-step (durability name result &key idempotency-key)
+(defmethod record-durable-step ((durability agent-durability) name result &key idempotency-key)
   "Journal RESULT as a completed step (or return the recorded value)."
   (call-with-agent-durability
    durability
@@ -117,7 +116,7 @@
             (consume-recorded-step event)
             (step-result event))))))))
 
-(defun durable-wait-input (durability &key prompt)
+(defmethod durable-wait-input ((durability agent-durability) &key prompt)
   "Journal WAIT-INPUT once. Replay is a no-op if one is already present."
   (call-with-agent-durability
    durability
@@ -138,7 +137,7 @@
 (defconstant +agent-state-version+ 1
   "Version of the run-state records a journal carries.")
 
-(defun durable-step-recorded (durability name &key idempotency-key)
+(defmethod durable-step-recorded ((durability agent-durability) name &key idempotency-key)
   "(values T result) when NAME/KEY is journaled. Does not consume it."
   (let ((recorded (%find-exact-step (agent-durability-journal durability)
                                     (agent-durability-task durability)
@@ -148,7 +147,7 @@
         (values t (step-result recorded))
         (values nil nil))))
 
-(defun durable-recorded-steps (durability name)
+(defmethod durable-recorded-steps ((durability agent-durability) name)
   "Results of the journaled steps called NAME, oldest first, as
    (idempotency-key . result)."
   (let ((name (%normalize-step-name name)))
@@ -157,7 +156,7 @@
           when (and (typep e 'step-completed) (equal name (step-name e)))
             collect (cons (step-idempotency-key e) (step-result e)))))
 
-(defun durable-state-version (durability)
+(defmethod durable-state-version ((durability agent-durability))
   "+AGENT-STATE-VERSION+ when the journal carries run state; NIL for a journal
    with steps written before 0.7 (replayed without it). A journal with no steps
    yet is marked now."
