@@ -1,5 +1,5 @@
 (defsystem "ai-agent-protocol"
-  :version "0.25.3"
+  :version "0.26.0"
   :description "Async-first CLOS agent protocol over llm-protocol (CL tools, invocations, approvals)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -64,7 +64,7 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/ag-ui"
-  :version "0.3.2"
+  :version "0.3.3"
   :description "Streaming encoder from ai-agent on-event to AG-UI events"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -78,11 +78,11 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/a2a"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "Expose an ai-agent via a2a-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("ai-agent-protocol" "a2a-protocol")
+  :depends-on ("ai-agent-protocol" (:version "a2a-protocol" "0.8.2"))
   :serial t
   :pathname "src/a2a"
   :components ((:file "package")
@@ -102,11 +102,11 @@
   :in-order-to ((test-op (test-op "ai-agent-protocol/tests"))))
 
 (defsystem "ai-agent-protocol/telemetry"
-  :version "0.3.1"
+  :version "0.3.2"
   :description "GenAI semconv spans per agent run and tool invocation, with the run audit trail"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "ai-agent-protocol" "0.25.0") (:version "telemetry-protocol" "0.5.0")
+  :depends-on ((:version "ai-agent-protocol" "0.26.0") (:version "telemetry-protocol" "0.5.0")
                (:version "llm-protocol" "0.14.0") "llm-protocol/telemetry"
                "bordeaux-threads")
   :serial t

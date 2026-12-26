@@ -175,8 +175,7 @@ a callback of the child; an error of the parent's observers fails the parent."
               :task task)))))
 
 (defun %subagent-done (task child)
-  (let ((parent (subagent-task-parent task))
-        (reason (agent-run-finish-reason child)))
+  (let ((reason (agent-run-finish-reason child)))
     (unless (eq (subagent-task-status task) :canceled)
       (cond
         ((eq reason :canceled)
