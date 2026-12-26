@@ -6,7 +6,7 @@
   :depends-on ((:version "llm-protocol" "0.11.1") "event-protocol" "bordeaux-threads"
                (:version "conversation-protocol" "0.5.0") (:version "steer-protocol" "0.3.0")
                ;; 0.21.0: call ids (UUIDv7), escaped prompt-tag attributes
-               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") "json-protocol")
+               (:version "secrets-protocol" "0.4.0") (:version "xml-protocol" "0.2.0") "json-protocol" (:version "log-protocol" "0.2.0"))
   :properties (:cl-repo
                (:ci (:with ("ai-agent-protocol/mcp"
                             "ai-agent-protocol/policy"
@@ -178,7 +178,8 @@
                (:file "invocation-resources-test")
                (:file "telemetry-audit-test")
                ;; 2026-12-25 review (#91, #97-#106)
-               (:file "run-failure-test"))
+               (:file "run-failure-test")
+               (:file "logging-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

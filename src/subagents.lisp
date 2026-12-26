@@ -193,6 +193,9 @@ a callback of the child; an error of the parent's observers fails the parent."
 
 (defun %subagent-failed (task condition)
   (unless (eq (subagent-task-status task) :canceled)
+    (%log-run (subagent-task-parent task) :warn "subagent failed"
+                                          :subagent (subagent-task-id task) :agent (subagent-task-name task)
+                                          :error (type-of condition))
     (setf (subagent-task-status task) :failed
           (subagent-task-result task) (princ-to-string condition))
     (%report-subagent task (list :event :failed :task task :condition condition)
@@ -254,6 +257,7 @@ is cleared, and so is any assistant turn it left in flight (#29).")
           (agent-run-turns run)
           (append (agent-run-turns run)
                   (list (if (stringp message) (user-turn message) message))))
+    (%log-run run :info "agent run continued")
     (multiple-value-bind (ok err) (%begin-drive run callback error-callback)
       (%call-on-loop (%on-run run (lambda () (%tick-run run ok err))))
       (agent-run-handle run))))

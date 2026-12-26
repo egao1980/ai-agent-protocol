@@ -69,6 +69,13 @@ see *PROPAGATED-SPECIALS* as here."
                     :error-callback (%rebinding context error-callback)))
     nil))
 
+(defun %log-run (run level message &rest fields)
+  "One log line about RUN at LEVEL (:INFO or :WARN), with its session and step.
+No tool arguments, results or error texts of tools: they are the user's data."
+  (stack-log:with-context (:session (agent-run-session run) :step (agent-run-step run))
+    (apply (ecase level (:info #'stack-log:info) (:warn #'stack-log:warn))
+           message fields)))
+
 (defun %await (start-fn &key timeout)
   "Drive the bound loop until START-FN's callback/error-callback fires. After
 TIMEOUT seconds signal AGENT-TIMEOUT; a run START-FN started (it returned the
@@ -93,6 +100,7 @@ stop the loop under another await (#99)."
                    eb el timeout
                    :callback (lambda ()
                                (setf timer nil)
+                               (stack-log:warn "agent await timed out" :timeout timeout)
                                (finish nil (make-condition
                                             'agent-timeout
                                             :message "agent await timed out"))
@@ -147,6 +155,7 @@ failure takes RUN's background subagents with it."
                     (when callback (funcall callback value)))))
             (err (lambda (condition)
                    (when (settle)
+                     (%log-run run :warn "agent run failed" :error (type-of condition))
                      (setf (agent-run-waiter run) nil)
                      (%cancel-nested-agents run)
                      (%cancel-subagents run)

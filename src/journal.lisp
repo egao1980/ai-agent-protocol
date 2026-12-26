@@ -174,6 +174,8 @@ the status a continue gave it."
       (setf (subagent-task-status task) :failed
             (subagent-task-result task) +lost-subagent-text+
             (subagent-task-run task) nil)
+      (%log-run run :warn "subagent lost"
+                    :subagent (subagent-task-id task) :agent (subagent-task-name task))
       (%emit run :subagent (list :event :lost :task task))
       (%post run (%subagent-report-turn task +lost-subagent-text+ :failed)
              :task task))))
