@@ -951,7 +951,7 @@ not compact it a second time."
                   :instructions instructions))
 
 (defun %give-up-generate (run c error-callback)
-  (%log-run run :warn "model call failed, giving up" :error c)
+  (apply #'%log-run run :warn "model call failed, giving up" (%error-fields c))
   (funcall error-callback c))
 
 (defun %recover-generate (run c callback error-callback)
@@ -985,8 +985,8 @@ blocking it); otherwise fail the run."
            (t
             (setf (agent-run-generate-attempt run) (1+ attempt))
             (%discard-in-flight run)
-            (%log-run run :warn "model call failed, retrying"
-                          :class class :attempt attempt :delay delay :error c)
+            (apply #'%log-run run :warn "model call failed, retrying"
+                                  :class class :attempt attempt :delay delay (%error-fields c))
             ;; 0.16.0 rule 1: park the wait first, so a cancel — even one
             ;; made from inside the :retry emit — ends it at once.
             (%backoff run delay

@@ -71,9 +71,16 @@ see *PROPAGATED-SPECIALS* as here."
 
 (defun %log-run (run level message &rest fields)
   "One log line about RUN at LEVEL (:INFO or :WARN), with its session and step.
-No tool arguments, results or error texts of tools: they are the user's data."
+No prompts, tool arguments, results or error texts: they are the user's data."
   (stack-log:with-context (:session (agent-run-session run) :step (agent-run-step run))
     (stack-log:log-record level "AI-AGENT-PROTOCOL" message fields)))
+
+(defun %error-fields (condition)
+  "Log fields that name CONDITION, a failed model call. Its text can hold the
+prompt, so it stays out of the log (#122); the callbacks get the condition."
+  (list* :error (type-of condition)
+         (when (typep condition 'llm-http-error)
+           (list :status (llm-http-error-status condition)))))
 
 (defun %await (start-fn &key timeout)
   "Drive the bound loop until START-FN's callback/error-callback fires. After
