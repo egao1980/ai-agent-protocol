@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.29.0**.
+Version **0.30.0**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -22,7 +22,7 @@ Primitive = callback + cancel token (http `send-async` shape). No Blackbird in t
 
 Context across hops (0.20.0): symbols in `*propagated-specials*` are captured where work is scheduled (onto the loop, a worker, a timer or waiter) and rebound where it runs. `*off-loop-specials*` still applies to worker thunks only.
 
-`ai-agent-protocol/telemetry` (0.3.4) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
+`ai-agent-protocol/telemetry` (0.4.0) loads `llm-protocol/telemetry` and captures the active telemetry context when scheduling work. Model and tool workers inherit the backend, redaction policy, current span and `with-telemetry-attributes` bindings. For example, a scoped `session.id` follows the run onto worker spans and stays out of metric labels by default.
 
 Each run creates one `invoke_agent` span. Model calls and tools appear as child spans in the same trace. Subagent and agent-as-tool runs start under `execute_tool`.
 
@@ -32,9 +32,22 @@ The run's events are recorded on its `invoke_agent` span, and permission decisio
 
 - `permission` span events: the initial decision (`ai_agent.permission.phase` `"decision"`, effect `"permit"` / `"ask"` / `"forbid"`, deciding rule and resources), an approval (`"approval"`, who approved in `ai_agent.permission.by`) and a denial (`"denial"`, decision in `ai_agent.permission.decision`).
 - `retry`, `compacted`, `wrap-up`, `handoff`, `subagent`, `waiting` (plus `inbox`, `undelivered`) span events, with the event payload's scalar fields as attributes.
-- On `invoke_agent`: `gen_ai.conversation.id` (the run session), `gen_ai.agent.step`, `gen_ai.response.finish_reasons`, total `gen_ai.usage.input_tokens` / `output_tokens` (and cache tokens), and `gen_ai.usage.cost` when the model has prices. A run started under a tool call (subagent / agent-as-tool) also carries its parent `gen_ai.tool.call.id`.
+- On `invoke_agent`: `gen_ai.conversation.id` (the run session), `gen_ai.agent.step`, `gen_ai.response.finish_reasons`, total `gen_ai.usage.input_tokens` / `output_tokens` (and `cache_read.input_tokens` / `cache_write.input_tokens`), and `gen_ai.usage.cost` when the model has prices. A run started under a tool call (subagent / agent-as-tool) also carries its parent `gen_ai.tool.call.id`.
 - On `execute_tool`: `gen_ai.tool.call.id`; a denied call ends `:error` with `error.type` `"permission_denied"` (other errors carry their error type too).
-- **Tool content** is off by default. Bind `ai-agent-protocol/telemetry:*capture-tool-content*` to `t` to record `gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`: values of secret-looking keys are replaced by `[REDACTED]` (`*tool-content-redactor*`, default `redact-tool-content`, follows the active redaction policy patterns) and the result is capped to `*tool-content-size-limit*` characters (default 4096).
+- **Tool content** is off by default. Bind `ai-agent-protocol/telemetry:*capture-tool-content*` to `t` to record `gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`: values of secret-looking keys are replaced by `[REDACTED]` (`*tool-content-redactor*`, default `redact-tool-content`: `telemetry-protocol:redact-text` with the redaction policy in force) and the result is capped to `*tool-content-size-limit*` characters (default 4096).
+- **Error messages** are off by default (0.4.0, #122). A provider error can echo the prompt, and a tool's error its arguments or result, so an `exception` event has `exception.type` only.
+- **Which switch records what:**
+
+  | Switch (default) | Records |
+  |---|---|
+  | `llm-protocol:*capture-llm-content*` (`nil`) | prompts and answers on the model call's spans (llm-protocol), and `exception.message` on `invoke_agent` and `execute_tool`, redacted and then capped to `*tool-content-size-limit*` |
+  | `*capture-tool-content*` (`nil`) | tool arguments and results. The result of a failed call is the error text the model reads. No `exception.message`, which could hold the prompt |
+
+  - Both follow the run onto its workers and callbacks, also where the global value differs.
+  - `telemetry-protocol:*record-exception-messages*` bound to `nil` keeps messages out in any case.
+  - Without message capture, spans that tools and backends open with `with-span` inside a run store no message either.
+  - A span your program opens **around** an agent keeps the default of telemetry-protocol and stores the message of an error that passes through. Bind `telemetry-protocol:*record-exception-messages*` to `nil` around it.
+  - The resources in `permission` events (a path, a command) come from the tool's arguments and are always recorded.
 
 `observe-agent-run (run kind payload)` is the exported hook the loop calls for its events and the initial permission decision; the telemetry system specializes it. A paused run's span stays open across `resume-ai-agent` and ends with the terminal finish reason. Runnable demo: [`scripts/telemetry-demo.lisp`](scripts/telemetry-demo.lisp) (mock model, no network), run with `cl-repo run -- sbcl --non-interactive --no-userinit --eval '(require "asdf")' --eval '(load "scripts/telemetry-demo.lisp")'`.
 
@@ -220,6 +233,12 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
   - `info`: run started, resumed, continued, finished with its reason.
   - `warn`: a model call retried or given up, a compaction on overflow, a failed tool, a failed or lost subagent, a failed run, an await timeout.
   - No tool arguments, results or error texts. Without a configured backend the lines go to standard error; `(stack-log:set-level :warn)` keeps only the problems.
+- **Error text stays out of telemetry and logs** (0.30.0, `/telemetry` 0.4.0, #122). What changes for you:
+  - `exception.message` is no longer on agent and tool spans, unless `llm-protocol:*capture-llm-content*` is on. `exception.type` and `error.type` are as before.
+  - **Dashboards:** `gen_ai.usage.cache_creation.input_tokens` on `invoke_agent` is now `gen_ai.usage.cache_write.input_tokens`, as in the OpenTelemetry GenAI conventions v0.1.0.
+  - The log lines of a failed model call have the error's type and HTTP status, not its text. The error callback, the `:retry` event and `agent-generate-error` still have the condition.
+  - `redact-tool-content` uses `telemetry-protocol:redact-text`. It now also finds `api_key`, `client_secret` and whole `[…]` / `{…}` values, and a `Key: value` header is redacted to the end of its line.
+  - `/telemetry` needs telemetry-protocol 0.6.0 and llm-protocol 0.15.0.
 - **Event kinds are methods** (0.27.0, #92). `ag-ui:encode-agent-event` is a generic function, and `/telemetry` specializes `observe-agent-run` per kind. A test in each walks `(agent-event-kinds)`.
 - **Durability generics** (0.27.0, #90). The core owns `coerce-agent-durability`, `durable-step-replayed`, `record-durable-step`, `durable-wait-input`, `durable-step-recorded`, `durable-recorded-steps` and `durable-state-version`; `/durability` specializes them and exports the same symbols. `json-protocol` is a declared dependency.
 - `agent-run-rich-output-count` says how many rich tool outputs (images, files) a run holds to send again (0.27.0, #69).

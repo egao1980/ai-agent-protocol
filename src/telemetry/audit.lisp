@@ -53,108 +53,84 @@
 (defparameter +permission-phase+ "ai_agent.permission.phase"
   "decision, approval or denial.")
 
-(defun %content-redaction-patterns ()
-  (let* ((policy (or *redaction-policy*
-                     (and *tracer-provider*
-                          (ignore-errors
-                            (tracer-provider-redaction-policy *tracer-provider*))))))
-    (if (typep policy 'redaction-policy)
-        (or (redaction-policy-patterns policy) *default-redaction-patterns*)
-        *default-redaction-patterns*)))
+(defun %redaction-policy-in-force ()
+  "The bound policy, the tracer provider's, or the default one: captured content
+is never stored unredacted for want of a policy."
+  (let ((provider (current-tracer-provider)))
+    (or *redaction-policy*
+        (and (tracer-provider-p provider)
+             (tracer-provider-redaction-policy provider))
+        (make-default-redaction-policy))))
 
-(defun %pattern-variants (pattern)
-  (let ((p (string-downcase pattern)))
-    (remove-duplicates (list p (remove #\- p) (remove #\_ p)) :test #'string=)))
+(defun %joined-spellings-policy (policy)
+  "A policy for the patterns of POLICY written as one word (apikey, setcookie),
+or NIL. REDACT-TEXT knows api-key, api_key and apiKey only
+(telemetry-protocol#30)."
+  (let ((joined (loop for pattern in (redaction-policy-patterns policy)
+                      for word = (remove-if (lambda (c) (find c "-_")) pattern)
+                      unless (string= word pattern) collect word)))
+    (when joined
+      (make-default-redaction-policy :patterns joined))))
 
-(defun %match-at (string pattern pos)
-  (let ((n (length pattern)))
-    (and (<= (+ pos n) (length string))
-         (loop for i from 0 below n
-               always (char-equal (char string (+ pos i)) (char pattern i))))))
+(defun %value-end (text start)
+  "End of the value at START: past its closing quote, or the end of the line."
+  (let ((mark (char text start))
+        (length (length text)))
+    (if (find mark "\"'")
+        (loop with i = (1+ start)
+              while (< i length)
+              do (let ((c (char text i)))
+                   (cond ((char= c #\\) (incf i 2))
+                         ((char= c mark) (return (1+ i)))
+                         (t (incf i))))
+              finally (return length))
+        (or (position-if (lambda (c) (find c '(#\Newline #\Return))) text :start start)
+            length))))
 
-(defun %key-boundary-before-p (string pos)
-  (or (zerop pos)
-      (let ((c (char string (1- pos))))
-        (or (not (or (alphanumericp c) (char= c #\_)))
-            (and (or (lower-case-p c) (digit-char-p c))
-                 (upper-case-p (char string pos)))))))
-
-(defun %key-boundary-after-p (string pos)
-  (or (>= pos (length string))
-      (let ((c (char string pos)))
-        (not (or (alphanumericp c) (char= c #\_))))))
-
-(defun %secret-match-at (string patterns pos)
-  "Length of the secret key pattern matching at POS, or NIL."
-  (dolist (pattern patterns)
-    (dolist (variant (%pattern-variants pattern))
-      (let ((end (+ pos (length variant))))
-        (when (and (%match-at string variant pos)
-                   (%key-boundary-before-p string pos)
-                   (%key-boundary-after-p string end))
-          (return-from %secret-match-at (length variant)))))))
-
-(defun %redact-value-at (string key-end)
-  "Find KEY-END's value in STRING. → (values END REPLACEMENT VALUE-START) or NIL."
-  (let* ((n (length string))
-         (i key-end))
-    ;; A closing quote, whitespace, and optionally an opening quote before : or =.
-    (loop while (and (< i n)
-                     (member (char string i)
-                             '(#\Space #\Tab #\Newline #\Return #\" #\')))
-          do (incf i))
-    (when (and (< i n) (member (char string i) '(#\: #\=)))
-      (incf i)
-      (loop while (and (< i n) (member (char string i) '(#\Space #\Tab #\Newline #\Return)))
-            do (incf i))
-      (let ((value-start i))
-        (when (< value-start n)
-          (let ((q (char string value-start)))
-            (if (or (char= q #\") (char= q #\'))
-                (let ((end (loop with escaped = nil
-                                 for j from (1+ value-start) below n
-                                 for c = (char string j)
-                                 when (and (char= c q) (not escaped))
-                                   return j
-                                 do (setf escaped (and (not escaped) (char= c #\\))))))
-                  (values (if end (1+ end) n)
-                          (format nil "~c[REDACTED]~c" q q)
-                          value-start))
-                (let ((end (loop for j from value-start below n
-                                 for c = (char string j)
-                                 when (member c '(#\, #\& #\; #\Newline #\Return
-                                                  #\} #\] #\)))
-                                   return j)))
-                  (values (or end n) "[REDACTED]" value-start)))))))))
+(defun %redact-odd-values (policy text)
+  "TEXT with the secret values redacted that REDACT-TEXT gets wrong
+(telemetry-protocol#30): one on the line after its unquoted key is left, and one
+that ends in an escaped backslash takes the next key with it. POLICY still says
+which keys are secret; this only finds where such a value ends."
+  (let ((position 0))
+    (with-output-to-string (out)
+      ;; A key is matched once and whole: a long word must not cost its square.
+      (cl-ppcre:do-scans (start value key-starts key-ends
+                                "(?<![\\w.-])((?>[\\w.-]+))[\"'\\s]*[:=]\\s*" text)
+        (when (and (<= position start)
+                   (< value (length text))
+                   (or (find (char text value) "\"'")
+                       (find #\Newline text :start start :end value)))
+          (let* ((end (%value-end text value))
+                 (key (concatenate 'string
+                                   (subseq text (aref key-starts 0) (aref key-ends 0))
+                                   "="))
+                 (pair (concatenate 'string key (subseq text value end)))
+                 (redacted (redact-text policy pair)))
+            (unless (string= pair redacted)
+              (write-string text out :start position :end value)
+              (write-string redacted out :start (length key))
+              (setf position end)))))
+      (write-string text out :start position))))
 
 (defun redact-tool-content (string &optional patterns)
-  "Return STRING with the values of secret-looking keys replaced by [REDACTED].
-PATTERNS defaults to the active redaction policy's patterns. Handles JSON-ish
-\"key\": \"value\", key=value, key: value and Authorization-like headers;
-keys such as input_tokens or max_tokens are left alone."
+  "Return STRING with the values of secret-looking keys replaced by [REDACTED]:
+TELEMETRY-PROTOCOL:REDACT-TEXT with the redaction policy in force, or with
+PATTERNS. Handles JSON-ish \"key\": \"value\", key=value, key: value and
+Authorization-like headers; keys such as input_tokens or max_tokens are left
+alone."
   (let* ((text (if (stringp string) string (princ-to-string string)))
-         (patterns (or patterns (%content-redaction-patterns)))
-         (n (length text))
-         (i 0)
-         (out (make-string-output-stream)))
-    (loop while (< i n)
-          do (let* ((matched (%secret-match-at text patterns i)))
-               (if (null matched)
-                   (progn (write-char (char text i) out) (incf i))
-                   (multiple-value-bind (end replacement value-start)
-                       (%redact-value-at text (+ i matched))
-                     (if (null end)
-                         (progn (write-char (char text i) out) (incf i))
-                         (progn
-                           (write-string text out :start i :end value-start)
-                           (write-string replacement out)
-                           (setf i end)))))))
-    (get-output-stream-string out)))
+         (policy (if patterns
+                     (make-default-redaction-policy :patterns patterns)
+                     (%redaction-policy-in-force))))
+    (dolist (policy (remove nil (list policy (%joined-spellings-policy policy))) text)
+      (setf text (redact-text policy (%redact-odd-values policy text))))))
 
 (defvar *capture-tool-content* nil
   "When non-NIL, execute_tool spans carry tool arguments and results, redacted
 and capped by *TOOL-CONTENT-REDACTOR* / *TOOL-CONTENT-SIZE-LIMIT*. Off by
-default.")
+default. Error messages are not tool content: they can hold the prompt, so they
+follow LLM-PROTOCOL:*CAPTURE-LLM-CONTENT*.")
 
 (defvar *tool-content-size-limit* 4096
   "Maximum characters stored for one tool arguments or result attribute, or NIL
@@ -204,6 +180,24 @@ REDACT-TOOL-CONTENT, or NIL to store content unredacted.")
         ((typep c 'tool-unavailable) "tool_unavailable")
         ((typep c 'agent-timeout) "timeout")
         (t (%condition-name c))))
+
+(defun %record-messages-p ()
+  "True when error messages may be recorded: prompts are captured, and the program
+did not turn messages off."
+  (and *capture-llm-content* *record-exception-messages*))
+
+(defun %record-exception (backend span condition)
+  "Record CONDITION on SPAN: its type, and its message only when prompts are
+captured (#122), redacted under the policy in force and then capped."
+  (if (%record-messages-p)
+      (add-span-event backend span "exception"
+                      :attributes
+                      (list "exception.type" (string (type-of condition))
+                            "exception.message"
+                            (%cap-tool-content
+                             (redact-tool-content (princ-to-string condition)))))
+      (let ((*record-exception-messages* nil))
+        (record-span-exception backend span condition))))
 
 (defun %rule-string (rule)
   (cond ((null rule) nil)
@@ -304,13 +298,6 @@ REDACT-TOOL-CONTENT, or NIL to store content unredacted.")
 (defvar *current-tool-call-id* nil
   "Innermost tool call id while an invocation/user handler runs, propagated.")
 
-(dolist (s '(*telemetry-backend* *tracer-provider* *redaction-policy*
-             *current-span* *current-trace-id* *telemetry-attributes*
-             *current-run-state* *current-tool-call-id*
-             *capture-tool-content* *tool-content-size-limit*
-             *tool-content-redactor*))
-  (pushnew s *propagated-specials*))
-
 (defun %register-run-state (state run)
   (setf (%state-run state) run)
   (bt:with-lock-held (*run-states-lock*)
@@ -324,6 +311,25 @@ REDACT-TOOL-CONTENT, or NIL to store content unredacted.")
         (when (eq (gethash run *run-states*) state)
           (remhash run *run-states*))))))
 
+(defparameter *content-specials*
+  '(*telemetry-backend* *tracer-provider* *redaction-policy*
+    *capture-llm-content* *llm-content-size-limit* *record-exception-messages*
+    *capture-tool-content* *tool-content-size-limit* *tool-content-redactor*)
+  "What decides which content is recorded, and how.")
+
+(dolist (s (append *content-specials*
+                   '(*current-span* *current-trace-id* *telemetry-attributes*
+                     *current-run-state* *current-tool-call-id*)))
+  (pushnew s *propagated-specials*))
+
+(defun %with-content-specials (fn)
+  "FN of one argument, run with the *CONTENT-SPECIALS* as they are here. A tool
+source may call back from a thread that has none of the caller's bindings."
+  (let ((values (mapcar #'symbol-value *content-specials*)))
+    (lambda (value)
+      (progv *content-specials* values
+        (funcall fn value)))))
+
 (defun %lookup-run-state (run)
   (and run
        (bt:with-lock-held (*run-states-lock*)
@@ -335,7 +341,9 @@ REDACT-TOOL-CONTENT, or NIL to store content unredacted.")
             (*current-run-state* ,s)
             (*telemetry-backend* (%state-backend ,s))
             (*current-span* (%state-span ,s))
-            (*current-trace-id* (telemetry-span-trace-id (%state-span ,s))))
+            (*current-trace-id* (telemetry-span-trace-id (%state-span ,s)))
+            ;; For the spans tools and backends open inside the run.
+            (*record-exception-messages* (%record-messages-p)))
        ,@body)))
 
 (defun %start-run-state (agent &key run conversation-id request-model tool-call-id)
@@ -564,7 +572,7 @@ REDACT-TOOL-CONTENT, or NIL to store content unredacted.")
            (and (%state-usage-seen-p state)
                 (plusp (%state-usage-cache-read state))
                 (%state-usage-cache-read state))
-           telemetry-protocol:+gen-ai-usage-cache-creation-input-tokens+
+           telemetry-protocol:+gen-ai-usage-cache-write-input-tokens+
            (and (%state-usage-seen-p state)
                 (plusp (%state-usage-cache-write state))
                 (%state-usage-cache-write state))
@@ -576,7 +584,7 @@ REDACT-TOOL-CONTENT, or NIL to store content unredacted.")
     (let* ((be (%state-backend state))
            (span (%state-span state))
            (attributes (%run-finish-attributes state run)))
-      (when condition (record-span-exception be span condition))
+      (when condition (%record-exception be span condition))
       (when error-type
         (setf attributes
               (append (list telemetry-protocol:+error-type+ error-type)
@@ -762,20 +770,20 @@ RUN's open span. Skipped when there is none."
 (defun %call-with-run-state (state next args callback error-callback)
   "Call NEXT with the keyword ARGS under STATE, which ends with the run: in
 CALLBACK, in ERROR-CALLBACK or on an error signalled here."
-  (handler-case
-      (%with-run-state (state)
-        (apply next
-               (%with-callback-args
-                args
-                (lambda (run)
-                  (%handle-run-callback state run)
-                  (when callback (funcall callback run)))
-                (lambda (condition)
-                  (%handle-run-error state condition)
-                  (funcall (or error-callback #'error) condition)))))
-    (error (condition)
-      (%handle-run-error state condition)
-      (error condition))))
+  (let ((finish (%with-content-specials
+                 (lambda (run)
+                   (%handle-run-callback state run)
+                   (when callback (funcall callback run)))))
+        (fail (%with-content-specials
+               (lambda (condition)
+                 (%handle-run-error state condition)
+                 (funcall (or error-callback #'error) condition)))))
+    (handler-case
+        (%with-run-state (state)
+          (apply next (%with-callback-args args finish fail)))
+      (error (condition)
+        (%handle-run-error state condition)
+        (error condition)))))
 
 (defmethod run-ai-agent-async :around ((agent ai-agent) turns
                                        &rest args &key callback error-callback
@@ -866,25 +874,28 @@ CALLBACK, in ERROR-CALLBACK or on an error signalled here."
                     (unless (telemetry-span-ended-p span)
                       (%end-tool-span state inv :ok)))
                    ((and state inv)
-                    (record-span-exception be span condition)
+                    (%record-exception be span condition)
                     (set-span-attribute be span telemetry-protocol:+error-type+
                                         (%condition-error-type condition))
                     (unless (telemetry-span-ended-p span)
                       (%end-tool-span state inv :error
                                       :error-type (%condition-error-type condition))))
                    (t
-                    (record-span-exception be span condition)
+                    (%record-exception be span condition)
                     (set-span-attribute be span telemetry-protocol:+error-type+
                                         (%condition-error-type condition))
                     (unless (telemetry-span-ended-p span)
                       (end-span be span :status :error)))))))
-      (let ((*current-run-state* (or state *current-run-state*))
+      (let ((callback (%with-content-specials #'finish-ok))
+            (error-callback (%with-content-specials #'finish-error))
+            (*current-run-state* (or state *current-run-state*))
             (*current-tool-call-id*
               (or (and inv (agent-invocation-id inv)) *current-tool-call-id*))
             (*current-span* span)
             (*current-trace-id* (telemetry-span-trace-id span))
-            (*telemetry-backend* be))
+            (*telemetry-backend* be)
+            (*record-exception-messages* (%record-messages-p)))
         (call-next-method source name arguments
                           :context context
-                          :callback #'finish-ok
-                          :error-callback #'finish-error)))))
+                          :callback callback
+                          :error-callback error-callback)))))
