@@ -1,6 +1,6 @@
 # ai-agent-protocol
 
-Version **0.30.0**.
+Version **0.30.1**.
 
 Async-first CLOS **agent loop** over [`llm-protocol`](https://github.com/egao1980/llm-protocol). Not blackboard core. Not AG-UI `run-agent` — that's `ag-ui-protocol:run-agent`. Use `run-ai-agent` / `run-ai-agent-async`.
 
@@ -233,6 +233,7 @@ Modelled on [opencode v2 permissions](https://opencode.ai/v2/permissions.md). A 
   - `info`: run started, resumed, continued, finished with its reason.
   - `warn`: a model call retried or given up, a compaction on overflow, a failed tool, a failed or lost subagent, a failed run, an await timeout.
   - No tool arguments, results or error texts. Without a configured backend the lines go to standard error; `(stack-log:set-level :warn)` keeps only the problems.
+- **Redaction is telemetry-protocol's `redact-text`** (0.30.1, `/telemetry` 0.4.1, #124): 0.7.0 covers what this system added on its own. After an unquoted secret such as `token=abc, more`, the rest of the line is redacted too.
 - **Error text stays out of telemetry and logs** (0.30.0, `/telemetry` 0.4.0, #122). What changes for you:
   - `exception.message` is no longer on agent and tool spans, unless `llm-protocol:*capture-llm-content*` is on. `exception.type` and `error.type` are as before.
   - **Dashboards:** `gen_ai.usage.cache_creation.input_tokens` on `invoke_agent` is now `gen_ai.usage.cache_write.input_tokens`, as in the OpenTelemetry GenAI conventions v0.1.0.

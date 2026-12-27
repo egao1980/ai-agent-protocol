@@ -62,69 +62,16 @@ is never stored unredacted for want of a policy."
              (tracer-provider-redaction-policy provider))
         (make-default-redaction-policy))))
 
-(defun %joined-spellings-policy (policy)
-  "A policy for the patterns of POLICY written as one word (apikey, setcookie),
-or NIL. REDACT-TEXT knows api-key, api_key and apiKey only
-(telemetry-protocol#30)."
-  (let ((joined (loop for pattern in (redaction-policy-patterns policy)
-                      for word = (remove-if (lambda (c) (find c "-_")) pattern)
-                      unless (string= word pattern) collect word)))
-    (when joined
-      (make-default-redaction-policy :patterns joined))))
-
-(defun %value-end (text start)
-  "End of the value at START: past its closing quote, or the end of the line."
-  (let ((mark (char text start))
-        (length (length text)))
-    (if (find mark "\"'")
-        (loop with i = (1+ start)
-              while (< i length)
-              do (let ((c (char text i)))
-                   (cond ((char= c #\\) (incf i 2))
-                         ((char= c mark) (return (1+ i)))
-                         (t (incf i))))
-              finally (return length))
-        (or (position-if (lambda (c) (find c '(#\Newline #\Return))) text :start start)
-            length))))
-
-(defun %redact-odd-values (policy text)
-  "TEXT with the secret values redacted that REDACT-TEXT gets wrong
-(telemetry-protocol#30): one on the line after its unquoted key is left, and one
-that ends in an escaped backslash takes the next key with it. POLICY still says
-which keys are secret; this only finds where such a value ends."
-  (let ((position 0))
-    (with-output-to-string (out)
-      ;; A key is matched once and whole: a long word must not cost its square.
-      (cl-ppcre:do-scans (start value key-starts key-ends
-                                "(?<![\\w.-])((?>[\\w.-]+))[\"'\\s]*[:=]\\s*" text)
-        (when (and (<= position start)
-                   (< value (length text))
-                   (or (find (char text value) "\"'")
-                       (find #\Newline text :start start :end value)))
-          (let* ((end (%value-end text value))
-                 (key (concatenate 'string
-                                   (subseq text (aref key-starts 0) (aref key-ends 0))
-                                   "="))
-                 (pair (concatenate 'string key (subseq text value end)))
-                 (redacted (redact-text policy pair)))
-            (unless (string= pair redacted)
-              (write-string text out :start position :end value)
-              (write-string redacted out :start (length key))
-              (setf position end)))))
-      (write-string text out :start position))))
-
 (defun redact-tool-content (string &optional patterns)
   "Return STRING with the values of secret-looking keys replaced by [REDACTED]:
 TELEMETRY-PROTOCOL:REDACT-TEXT with the redaction policy in force, or with
 PATTERNS. Handles JSON-ish \"key\": \"value\", key=value, key: value and
 Authorization-like headers; keys such as input_tokens or max_tokens are left
 alone."
-  (let* ((text (if (stringp string) string (princ-to-string string)))
-         (policy (if patterns
-                     (make-default-redaction-policy :patterns patterns)
-                     (%redaction-policy-in-force))))
-    (dolist (policy (remove nil (list policy (%joined-spellings-policy policy))) text)
-      (setf text (redact-text policy (%redact-odd-values policy text))))))
+  (redact-text (if patterns
+                   (make-default-redaction-policy :patterns patterns)
+                   (%redaction-policy-in-force))
+               (if (stringp string) string (princ-to-string string))))
 
 (defvar *capture-tool-content* nil
   "When non-NIL, execute_tool spans carry tool arguments and results, redacted
