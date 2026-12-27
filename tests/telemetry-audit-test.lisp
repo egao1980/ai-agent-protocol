@@ -337,8 +337,7 @@
         (ai-agent-protocol/telemetry:*tool-content-size-limit* 60))
     (with-agent-loop
       (let* ((args "{\"password\":\"hunter2\",\"max_tokens\":100}")
-             (result (concatenate 'string
-                                  "ok token=abcd1234, " (make-string 200 :initial-element #\x)))
+             (result (format nil "ok token=abcd1234~%~A" (make-string 200 :initial-element #\x)))
              (backend (make-mock-llm-backend
                        :handler (%one-shot-tools
                                  (list (make-llm-tool-call-part
